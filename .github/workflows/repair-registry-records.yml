@@ -1,0 +1,45 @@
+# Brings the registry account's own software.release records in line with the
+# published lexicons, through the registry's repairReleaseRecords procedure:
+# each channel record without a `name` gets one, copied from its `channel`,
+# and any other required field its records lack is counted.
+#
+# Run it with `write` off first. That run writes nothing and prints the counts
+# it would change. A run with `write` on can be repeated: a channel that already
+# has its name is left alone, and a write that failed is tried again.
+#
+# It needs a registry with repairReleaseRecords deployed (happyproto/lexicons).
+name: Repair registry records
+
+on:
+  workflow_dispatch:
+    inputs:
+      write:
+        description: Write the changes. Off, it only counts them.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    runs-on: depot-ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Repair (or count) the registry's records
+        env:
+          HPY_CREDENTIAL: ${{ secrets.HPY_CREDENTIAL }}
+          DRY_RUN: ${{ inputs.write && 'false' || 'true' }}
+        run: |
+          node release/registry-call.mjs at.happyproto.registry.repairReleaseRecords "{\"dryRun\": $DRY_RUN}" | tee repair.json
+          {
+            echo "### Registry records (dry run: $DRY_RUN)"
+            echo '```json'
+            cat repair.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
