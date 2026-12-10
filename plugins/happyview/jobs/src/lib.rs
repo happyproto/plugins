@@ -62,7 +62,10 @@ fn list_opts_param() -> Value {
 
 fn opts_param() -> Value {
     json!({"name": "opts", "type": "object?", "description": "Job options", "properties": [
-        {"name": "auth", "type": "boolean?", "description": "Inherit the caller's PDS auth into the job; default false"}
+        {"name": "auth", "type": "boolean?", "description": "Inherit the caller's PDS auth into the job; default false"},
+        {"name": "delay_ms", "type": "integer?", "description": "Hold the first run back this many milliseconds, up to 30 days"},
+        {"name": "max_retries", "type": "integer?", "description": "Rerun a failed job up to this many times, 0 to 25; default 0"},
+        {"name": "backoff_ms", "type": "integer?", "description": "The first retry's delay, 1000 to 21600000; default 30000. Each later retry waits twice as long"}
     ]})
 }
 
@@ -86,6 +89,9 @@ fn create(args: &[Value]) -> Result<Value, PluginError> {
         job_type,
         input,
         auth,
+        delay_ms: int_opt(opts, "delay_ms")?,
+        max_retries: int_opt(opts, "max_retries")?,
+        backoff_ms: int_opt(opts, "backoff_ms")?,
     })?;
     Ok(Value::String(id))
 }
@@ -148,9 +154,39 @@ fn opts_arg(args: &[Value], index: usize) -> Result<&Value, PluginError> {
     }
 }
 
+/// An optional whole-number option. The host checks its range.
+fn int_opt(opts: &Value, name: &str) -> Result<Option<i64>, PluginError> {
+    match &opts[name] {
+        Value::Null => Ok(None),
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+            .map(Some)
+            .ok_or_else(|| PluginError::bad_input(format!("opts.{name} must be a whole number"))),
+        _ => Err(PluginError::bad_input(format!(
+            "opts.{name} must be a number"
+        ))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn int_opt_reads_whole_numbers_and_defaults_to_none() {
+        let opts = json!({ "delay_ms": 5000, "max_retries": 3.0 });
+        assert_eq!(int_opt(&opts, "delay_ms").unwrap(), Some(5000));
+        assert_eq!(int_opt(&opts, "max_retries").unwrap(), Some(3));
+        assert_eq!(int_opt(&opts, "backoff_ms").unwrap(), None);
+        assert_eq!(int_opt(&Value::Null, "delay_ms").unwrap(), None);
+    }
+
+    #[test]
+    fn int_opt_rejects_fractions_and_non_numbers() {
+        assert!(int_opt(&json!({ "delay_ms": 1.5 }), "delay_ms").is_err());
+        assert!(int_opt(&json!({ "delay_ms": "5000" }), "delay_ms").is_err());
+    }
 
     #[test]
     fn str_arg_reads_the_indexed_string() {
