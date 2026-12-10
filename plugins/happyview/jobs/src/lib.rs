@@ -160,7 +160,11 @@ fn int_opt(opts: &Value, name: &str) -> Result<Option<i64>, PluginError> {
         Value::Null => Ok(None),
         Value::Number(n) => n
             .as_i64()
-            .or_else(|| n.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+            .or_else(|| {
+                n.as_f64()
+                    .filter(|f| (*f as i64) as f64 == *f)
+                    .map(|f| f as i64)
+            })
             .map(Some)
             .ok_or_else(|| PluginError::bad_input(format!("opts.{name} must be a whole number"))),
         _ => Err(PluginError::bad_input(format!(
