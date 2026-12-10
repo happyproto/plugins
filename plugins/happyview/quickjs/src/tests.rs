@@ -733,7 +733,7 @@ fn an_import_nothing_serves_is_refused_naming_what_would() {
         (
             "import x from 'internal.nope';\nexport default () => 1;".to_string(),
             "module 'internal.nope' not found -- built-in modules are: \
-             internal.logging, internal.time, internal.tids, internal.json"
+             internal.logging, internal.time, internal.tids, internal.json, internal.cache"
                 .to_string(),
         ),
         (

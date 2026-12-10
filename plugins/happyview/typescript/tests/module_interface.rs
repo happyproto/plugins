@@ -37,9 +37,11 @@ const EXPECTED_EXPORTS: &[&str] = &[
 /// of them — and the five `script:host` ones. An interpreter needs no other
 /// host function: everything a script can reach arrives through `import`.
 /// `host_module_resolve`, the fifth `script:host` import, answers a relative
-/// import from the run's project, plus the five test runner imports, which
-/// answer only inside a test file's run.
+/// import from the run's project, the two `internal.cache` ones, plus the
+/// five test runner imports, which answer only inside a test file's run.
 const EXPECTED_ENV_IMPORTS: &[&str] = &[
+    "host_cache_invalidate",
+    "host_cache_refresh",
     "host_call_library_start",
     "host_call_library_wait_any",
     "host_get_api_surface",
