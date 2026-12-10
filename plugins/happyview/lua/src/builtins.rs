@@ -9,7 +9,7 @@ use happyview_plugin_sdk::host::{self, Level};
 use happyview_plugin_sdk::tid::{
     tid_from_parts, tid_from_unix_microseconds, tid_to_unix_microseconds,
 };
-use happyview_plugin_sdk::ScriptLogRequest;
+use happyview_plugin_sdk::{CacheTarget, ScriptLogRequest};
 use mlua::{Lua, LuaSerdeExt, Result as LuaResult, Table, Value};
 
 use crate::concurrent;
@@ -20,12 +20,13 @@ pub const PREFIX: &str = "internal.";
 /// Every built-in name, for lookup and for naming them in an unknown-module
 /// error. One list, so a new built-in cannot be added to the match below and
 /// forgotten here.
-pub const MODULES: [&str; 5] = [
+pub const MODULES: [&str; 6] = [
     "internal.logging",
     "internal.time",
     "internal.tids",
     "internal.json",
     "internal.async",
+    "internal.cache",
 ];
 
 pub fn module(lua: &Lua, name: &str) -> LuaResult<Option<Table>> {
@@ -41,6 +42,7 @@ pub fn module(lua: &Lua, name: &str) -> LuaResult<Option<Table>> {
         "tids" => tids(lua)?,
         "json" => json(lua)?,
         "async" => concurrent::module(lua)?,
+        "cache" => cache(lua)?,
         _ => unreachable!("MODULES and this match must name the same suffixes"),
     }))
 }
@@ -93,6 +95,40 @@ fn logging(lua: &Lua) -> LuaResult<Table> {
             )?,
         )?;
     }
+    Ok(t)
+}
+
+/// A cached query's NSID, and the parameters of one of its answers.
+fn cache_target(lua: &Lua, nsid: String, params: Option<Value>) -> LuaResult<CacheTarget> {
+    let params = match params {
+        Some(Value::Nil) | None => None,
+        Some(params) => Some(convert::to_json(lua, params)?),
+    };
+    Ok(CacheTarget { nsid, params })
+}
+
+fn cache(lua: &Lua) -> LuaResult<Table> {
+    let t = lua.create_table()?;
+    t.set(
+        "refresh",
+        lua.create_function(|lua, (nsid, params): (String, Option<Value>)| {
+            let refreshed =
+                host::cache_refresh(&cache_target(lua, nsid, params)?).map_err(|e| {
+                    mlua::Error::runtime(format!("cache.refresh failed: {}", e.message))
+                })?;
+            lua.to_value(&refreshed)
+        })?,
+    )?;
+    t.set(
+        "invalidate",
+        lua.create_function(|lua, (nsid, params): (String, Option<Value>)| {
+            let invalidated =
+                host::cache_invalidate(&cache_target(lua, nsid, params)?).map_err(|e| {
+                    mlua::Error::runtime(format!("cache.invalidate failed: {}", e.message))
+                })?;
+            lua.to_value(&invalidated)
+        })?,
+    )?;
     Ok(t)
 }
 
@@ -325,6 +361,28 @@ mod tests {
 
     /// A log line reaches the host and nothing else; off wasm the wrapper
     /// reports `NotWasm`, and the run must not end because of it.
+    #[test]
+    fn cache_calls_go_to_the_host() {
+        let lua = with("internal.cache", "cache");
+        for source in [
+            "return cache.refresh('com.example.getThings')",
+            "return cache.invalidate('com.example.getThings', { limit = 20 })",
+        ] {
+            let error = lua.load(source).exec().unwrap_err().to_string();
+            assert!(
+                error.contains("cache.refresh failed:")
+                    || error.contains("cache.invalidate failed:"),
+                "{source}: {error}"
+            );
+        }
+        let error = lua
+            .load("return cache.refresh({})")
+            .exec()
+            .unwrap_err()
+            .to_string();
+        assert!(!error.contains("failed:"), "{error}");
+    }
+
     #[test]
     fn a_log_line_never_fails_the_run() {
         let lua = with("internal.logging", "log");

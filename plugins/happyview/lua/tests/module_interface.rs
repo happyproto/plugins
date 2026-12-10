@@ -33,10 +33,13 @@ const EXPECTED_EXPORTS: &[&str] = &[
 /// The four bridge imports — a call, a call started and a wait on started
 /// ones for `internal.async`, and the surface — the four `script:host` ones,
 /// and the fifth `script:host` import, which resolves a relative `require`
-/// against the run's project, plus the five test runner imports, which answer
-/// only inside a test file's run. An interpreter needs no other host function:
-/// everything a script can reach arrives through `require`.
+/// against the run's project, the two `internal.cache` ones, plus the five
+/// test runner imports, which answer only inside a test file's run. An
+/// interpreter needs no other host function: everything a script can reach
+/// arrives through `require`.
 const ALLOWED_ENV_IMPORTS: &[&str] = &[
+    "host_cache_invalidate",
+    "host_cache_refresh",
     "host_call_library",
     "host_call_library_start",
     "host_call_library_wait_any",

@@ -468,14 +468,15 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_internal_module_names_the_five() {
+    fn an_unknown_internal_module_names_the_six() {
         let lua = sandbox();
         install(&lua, &[]).unwrap();
         let error = error_of(&lua, "return require('internal.nope')");
         assert!(
             error.contains(
                 "module 'internal.nope' not found -- built-in modules are: \
-                 internal.logging, internal.time, internal.tids, internal.json, internal.async"
+                 internal.logging, internal.time, internal.tids, internal.json, internal.async, \
+                 internal.cache"
             ),
             "{error}"
         );

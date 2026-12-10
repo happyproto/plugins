@@ -507,7 +507,7 @@ dependencies = [
 [[package]]
 name = "happyview-plugin-sdk"
 version = "0.5.0"
-source = "git+https://github.com/gamesgamesgamesgamesgames/happyview?branch=beta#699f9a3e0fec12d0839382914ea0d295a727ea2e"
+source = "git+https://github.com/gamesgamesgamesgamesgames/happyview?branch=feat%2Fhap-172-xrpc-caches#7bf63546151ddfe252ef7341ee2b44b51e7edc7d"
 dependencies = [
  "base64",
  "dlmalloc",

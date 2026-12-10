@@ -4,9 +4,9 @@
 //! calls in an order the test chose.
 
 use happyview_plugin_sdk::{
-    host, ApiSurface, JobProgressRequest, ModuleResolve, PluginError, ResolvedModule,
-    ScriptLogRequest, TestCall, TestCalls, TestMock, TestPdsWrite, TestReport, TestTrigger,
-    TestTriggerResult, Value as Json,
+    host, ApiSurface, CacheInvalidated, CacheRefreshed, CacheTarget, JobProgressRequest,
+    ModuleResolve, PluginError, ResolvedModule, ScriptLogRequest, TestCall, TestCalls, TestMock,
+    TestPdsWrite, TestReport, TestTrigger, TestTriggerResult, Value as Json,
 };
 
 pub trait Backend {
@@ -34,6 +34,16 @@ pub trait Backend {
     fn test_pds_writes(&self) -> Result<Vec<TestPdsWrite>, PluginError>;
     fn test_report(&self, report: &TestReport) -> Result<(), PluginError>;
 
+    /// Refresh a cached query's answers, for `internal.cache`. The default is
+    /// a host without cached queries.
+    fn cache_refresh(&self, target: &CacheTarget) -> Result<CacheRefreshed, PluginError> {
+        Err(no_cache(target))
+    }
+
+    fn cache_invalidate(&self, target: &CacheTarget) -> Result<CacheInvalidated, PluginError> {
+        Err(no_cache(target))
+    }
+
     /// A relative import's module, from the run's project. The default is a
     /// run with no project, which is what validation is and what every test
     /// backend that predates local modules stands for, answered as the host
@@ -48,6 +58,13 @@ pub trait Backend {
             ),
         ))
     }
+}
+
+fn no_cache(target: &CacheTarget) -> PluginError {
+    PluginError::new(
+        "UNSUPPORTED",
+        format!("cache '{}' is not configured", target.nsid),
+    )
 }
 
 /// The host this module is instantiated by. Off wasm every wrapper answers
@@ -85,6 +102,14 @@ impl Backend for Host {
 
     fn module_resolve(&self, request: &ModuleResolve) -> Result<ResolvedModule, PluginError> {
         host::module_resolve(request)
+    }
+
+    fn cache_refresh(&self, target: &CacheTarget) -> Result<CacheRefreshed, PluginError> {
+        host::cache_refresh(target)
+    }
+
+    fn cache_invalidate(&self, target: &CacheTarget) -> Result<CacheInvalidated, PluginError> {
+        host::cache_invalidate(target)
     }
 
     fn test_trigger(&self, spec: &TestTrigger) -> Result<TestTriggerResult, PluginError> {
@@ -223,6 +248,8 @@ pub mod fake {
         pub mocks: RefCell<Vec<TestMock>>,
         answer: RefCell<TestTriggerResult>,
         refuse_triggers: Cell<bool>,
+        /// Every cache call as `(function, target)`, in the order made.
+        pub cache_calls: RefCell<Vec<(&'static str, CacheTarget)>>,
     }
 
     impl Default for Fake {
@@ -257,6 +284,7 @@ pub mod fake {
                     body: Json::Null,
                 }),
                 refuse_triggers: Cell::new(false),
+                cache_calls: RefCell::default(),
             }
         }
 
@@ -389,6 +417,25 @@ pub mod fake {
         fn job_wait(&self, seconds: f64) -> Result<(), PluginError> {
             self.waits.borrow_mut().push(seconds);
             Ok(())
+        }
+
+        fn cache_refresh(&self, target: &CacheTarget) -> Result<CacheRefreshed, PluginError> {
+            self.cache_calls
+                .borrow_mut()
+                .push(("refresh", target.clone()));
+            Ok(CacheRefreshed {
+                job_id: "job-1".to_string(),
+            })
+        }
+
+        fn cache_invalidate(&self, target: &CacheTarget) -> Result<CacheInvalidated, PluginError> {
+            self.cache_calls
+                .borrow_mut()
+                .push(("invalidate", target.clone()));
+            if target.nsid == "com.example.notCached" {
+                return Err(super::no_cache(target));
+            }
+            Ok(CacheInvalidated { removed: 2 })
         }
 
         fn module_resolve(&self, request: &ModuleResolve) -> Result<ResolvedModule, PluginError> {
