@@ -1,9 +1,10 @@
 //! The modules `import` serves without a plugin: the ones that *are* the
 //! host, or that a wasm round trip on a script's hottest path would only slow
 //! down. They live under `internal.` so a published plugin can never shadow
-//! one, and they are the Lua plugin's four with the same semantics — less
-//! `json.to_array`, which exists only because a Lua table cannot say whether
-//! it is empty as an array or as a map.
+//! one. They are the Lua plugin's, with the same semantics, less
+//! `internal.async`, which `Promise.all` covers, and `json.to_array`, which
+//! exists only because a Lua table cannot say whether it is empty as an array
+//! or as a map.
 
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,7 +13,7 @@ use happyview_plugin_sdk::host::Level;
 use happyview_plugin_sdk::tid::{
     tid_from_parts, tid_from_unix_microseconds, tid_to_unix_microseconds,
 };
-use happyview_plugin_sdk::ScriptLogRequest;
+use happyview_plugin_sdk::{CacheTarget, PluginError, ScriptLogRequest};
 use rquickjs::function::{Opt, Rest};
 use rquickjs::prelude::Coerced;
 use rquickjs::{Ctx, Exception, FromJs, Function, Object, Result, Value};
@@ -25,11 +26,12 @@ pub const PREFIX: &str = "internal.";
 /// Every built-in name, for lookup and for naming them in an unknown-module
 /// error. One list, so a new built-in cannot be added to the match below and
 /// forgotten here.
-pub const MODULES: [&str; 4] = [
+pub const MODULES: [&str; 5] = [
     "internal.logging",
     "internal.time",
     "internal.tids",
     "internal.json",
+    "internal.cache",
 ];
 
 /// The module's exports as one object, or `None` for a name that is not a
@@ -50,6 +52,7 @@ pub fn module<'js>(
         "time" => time(ctx)?,
         "tids" => tids(ctx)?,
         "json" => json(ctx)?,
+        "cache" => cache(ctx, backend)?,
         _ => unreachable!("MODULES and this match must name the same suffixes"),
     }))
 }
@@ -269,6 +272,65 @@ fn clock_id() -> u16 {
 /// `JSON` is already a global; this is the one the Lua plugin's scripts
 /// know, with this plugin's conversion rules, so an encoded value is exactly
 /// what the same value would carry to a library.
+fn cache_target<'js>(
+    ctx: &Ctx<'js>,
+    nsid: Coerced<String>,
+    params: Opt<Value<'js>>,
+) -> Result<CacheTarget> {
+    let params = match params.0 {
+        Some(params) if !params.is_undefined() && !params.is_null() => {
+            Some(convert::to_json(ctx, params)?)
+        }
+        _ => None,
+    };
+    Ok(CacheTarget {
+        nsid: nsid.0,
+        params,
+    })
+}
+
+fn cache<'js>(ctx: &Ctx<'js>, backend: &Rc<dyn Backend>) -> Result<Object<'js>> {
+    type Call =
+        fn(&dyn Backend, &CacheTarget) -> std::result::Result<serde_json::Value, PluginError>;
+    let calls: [(&str, Call); 2] = [
+        ("refresh", |backend, target| {
+            backend
+                .cache_refresh(target)
+                .and_then(|done| serde_json::to_value(done).map_err(PluginError::from))
+        }),
+        ("invalidate", |backend, target| {
+            backend
+                .cache_invalidate(target)
+                .and_then(|done| serde_json::to_value(done).map_err(PluginError::from))
+        }),
+    ];
+    let module = Object::new(ctx.clone())?;
+    for (name, call) in calls {
+        let backend = backend.clone();
+        module.set(
+            name,
+            Function::new(
+                ctx.clone(),
+                move |ctx: Ctx<'js>,
+                      nsid: Coerced<String>,
+                      params: Opt<Value<'js>>|
+                      -> Result<Value<'js>> {
+                    let target = cache_target(&ctx, nsid, params)?;
+                    match call(backend.as_ref(), &target) {
+                        Ok(done) => convert::to_js(&ctx, &done),
+                        Err(e) => Err(throw_error(
+                            &ctx,
+                            &format!("cache.{name} failed: {}", e.message),
+                        )),
+                    }
+                },
+            )?
+            .with_name(name)?,
+        )?;
+    }
+    Ok(module)
+}
+
 fn json<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let module = Object::new(ctx.clone())?;
     module.set(
@@ -333,6 +395,31 @@ mod tests {
     fn error_of(ctx: &Ctx<'_>, source: &str) -> String {
         ctx.eval::<Value, _>(source).expect_err(source);
         caught_message(ctx, rquickjs::Error::Exception)
+    }
+
+    #[test]
+    fn cache_calls_reach_the_host_with_their_parameters() {
+        with_module("internal.cache", |ctx, fake| {
+            assert_eq!(
+                eval::<String>(&ctx, "m.refresh('com.example.getThings').job_id"),
+                "job-1"
+            );
+            assert_eq!(
+                eval::<i32>(
+                    &ctx,
+                    "m.invalidate('com.example.getThings', { limit: 20 }).removed"
+                ),
+                2
+            );
+            assert_eq!(
+                error_of(&ctx, "m.invalidate('com.example.notCached')"),
+                "cache.invalidate failed: cache 'com.example.notCached' is not configured"
+            );
+            let calls = fake.cache_calls.borrow();
+            assert_eq!(calls[0].0, "refresh");
+            assert_eq!(calls[0].1.params, None);
+            assert_eq!(calls[1].1.params, Some(serde_json::json!({ "limit": 20 })));
+        });
     }
 
     #[test]
