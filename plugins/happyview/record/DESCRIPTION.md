@@ -25,8 +25,6 @@ You see your own writes right away. `create`, `put` and `delete` mirror into the
 
 Every write fills in `$type` and the lexicon's declared defaults. Required fields are checked unless you pass `validate = false` to `create` or `put`.
 
-There's no `generate_rkey`. Use `require("internal.tids").create()`.
-
 ## Capabilities
 
 - `caller:write`, to write to the calling user's own repo.
