@@ -1,6 +1,7 @@
-//! `happyview.atproto`: AT Protocol service resolution, blob download, label
-//! lookup, and attestation signing. A thin translator over five SDK host
-//! wrappers — this crate neither resolves DIDs nor signs anything itself.
+//! `happyview.atproto`: AT Protocol identity, DID document, and service
+//! resolution, blob download, label lookup, and attestation signing. A thin
+//! translator over the SDK's host wrappers — this crate neither resolves DIDs
+//! nor signs anything itself.
 
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
@@ -53,6 +54,15 @@ fn surface() -> ApiSurface {
                 )
                 .param("identifier", "string", "A handle or a DID")
                 .returns(identity_shape()),
+        )
+        .export(
+            ApiExport::function("resolve_did_doc")
+                .describe(
+                    "Fetch the DID document a handle or a DID resolves to, as served and never \
+                     cached",
+                )
+                .param("identifier", "string", "A handle or a DID")
+                .returns(json!({"type": "object?", "description": "The DID document, or null when there is none"})),
         )
         .export(
             ApiExport::function("blob_download")
@@ -112,6 +122,7 @@ fn dispatch(function: &str, args: &[Value], _ctx: &CallContext) -> Result<Value,
     match function {
         "resolve_service_endpoint" => resolve_service_endpoint(args),
         "resolve_identity" => resolve_identity(args),
+        "resolve_did_doc" => resolve_did_doc(args),
         "blob_download" => blob_download(args),
         "get_labels" => get_labels(args),
         "get_labels_batch" => get_labels_batch(args),
@@ -135,6 +146,11 @@ fn resolve_identity(args: &[Value]) -> Result<Value, PluginError> {
     // key gets nil either way; spelling it null keeps the shape the surface
     // describes.
     Ok(json!({ "did": identity.did, "handle": identity.handle }))
+}
+
+fn resolve_did_doc(args: &[Value]) -> Result<Value, PluginError> {
+    let identifier = str_arg(args, 0, "identifier")?;
+    Ok(host::atproto_resolve_did_doc(&identifier)?.unwrap_or(Value::Null))
 }
 
 fn blob_download(args: &[Value]) -> Result<Value, PluginError> {
@@ -227,6 +243,13 @@ mod tests {
         let args: [Value; 0] = [];
         let err = str_arg(&args, 0, "did").unwrap_err();
         assert_eq!(err.code, "BAD_INPUT");
+    }
+
+    #[test]
+    fn resolve_did_doc_needs_an_identifier() {
+        let err = resolve_did_doc(&[json!(5)]).unwrap_err();
+        assert_eq!(err.code, "BAD_INPUT");
+        assert_eq!(err.message, "identifier is required");
     }
 
     #[test]
