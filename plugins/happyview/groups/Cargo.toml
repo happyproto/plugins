@@ -10,5 +10,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 happyview-plugin-sdk.workspace = true
+happyview-scopes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
