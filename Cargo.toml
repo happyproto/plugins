@@ -22,6 +22,7 @@ default-members = [
     "plugins/happyview/backlinks",
     "plugins/happyview/blobs",
     "plugins/happyview/db",
+    "plugins/happyview/groups",
     "plugins/happyview/http",
     "plugins/happyview/jobs",
     "plugins/happyview/linked-repos",
