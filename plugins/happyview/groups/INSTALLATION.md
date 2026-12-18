@@ -2,7 +2,7 @@ You need HappyView v3 (this plugin's `api_version` is `"2"`) and an interpreter 
 
 ## Install it
 
-Paste the plugin's manifest URL into **Settings > Plugins > Add Plugin**, review it, and click **Install Plugin**. There are no secrets to configure.
+Paste the plugin's manifest URL into **Settings > Plugins > Add Plugin**, review it, and click **Install Plugin**. There are no secrets to configure. Installing also adds the `org.atgrp.declaration` lexicon, indexed, so group declarations are indexed as they arrive.
 
 ## Sign-in scope
 

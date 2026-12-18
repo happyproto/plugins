@@ -196,7 +196,7 @@ impl<'a, N: Network> Groups<'a, N> {
         let standing = self.standing(group, member)?;
         Ok(self
             .permissions(group, &standing)?
-            .is_none_or(|granted| granted.contains(permission)))
+            .is_none_or(|granted| granted.iter().any(|g| grants(g, permission))))
     }
 
     fn self_record(
@@ -220,6 +220,12 @@ impl<'a, N: Network> Groups<'a, N> {
             .space_record(space, group.as_str(), collection, rkey)?
             .map(|found| found["value"].clone()))
     }
+}
+
+/// Whether a role's `granted` permission covers the `asked` one. The spec
+/// defines no matching for role permissions, so only the same string does.
+fn grants(granted: &str, asked: &str) -> bool {
+    granted == asked
 }
 
 /// The host's way of saying a space or record is no longer the caller's to
