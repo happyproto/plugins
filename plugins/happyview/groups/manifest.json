@@ -9,5 +9,22 @@
   "capabilities": ["atproto:read", "spaces:read"],
   "allowed_hosts": [],
   "dependencies": [],
+  "lexicons": [
+    {
+      "lexicon": 1,
+      "id": "org.atgrp.declaration",
+      "defs": {
+        "main": {
+          "type": "record",
+          "description": "Declares an account as a group. Published in the group's public repo for discovery.",
+          "key": "literal:self",
+          "record": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      }
+    }
+  ],
   "wasm_file": "happyview-groups.wasm"
 }
