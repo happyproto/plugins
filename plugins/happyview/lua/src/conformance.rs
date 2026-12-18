@@ -434,3 +434,50 @@ mod probes {
         );
     }
 }
+
+/// A run on a plugin hook, as HappyView sends it: kind `hook`, the trigger
+/// `hook:<plugin>/<name>`, the plugin's input, and no PDS session.
+#[cfg(test)]
+mod hook {
+    use happyview_plugin_sdk::{ExecuteInput, ExecuteOutput, ScriptValueKind};
+    use serde_json::json;
+
+    #[test]
+    fn a_hook_script_gets_its_input_and_trigger_and_its_value_comes_back() {
+        let input: ExecuteInput = serde_json::from_value(json!({
+            "source": r#"function handle(input, ctx)
+                return {
+                    keep = input.record.tagged == true,
+                    trigger = ctx.trigger,
+                    has_pds_auth = ctx.has_pds_auth,
+                    caller_did = ctx.caller_did,
+                    nested = input.list,
+                }
+            end"#,
+            "kind": "hook",
+            "input": {"record": {"tagged": true}, "list": [1, "two", {"three": 3}]},
+            "context": {
+                "trigger": "hook:happyview-groups/declaration_filter",
+                "caller_did": "did:example:caller",
+                "has_pds_auth": false,
+            },
+            "limits": {"instructions": 1_000_000, "memory_bytes": 67_108_864},
+        }))
+        .expect("a hook run should deserialize");
+
+        let output = crate::execute_script(&input).expect("execute should answer an output");
+        assert_eq!(
+            output,
+            ExecuteOutput::Returned {
+                value: json!({
+                    "keep": true,
+                    "trigger": "hook:happyview-groups/declaration_filter",
+                    "has_pds_auth": false,
+                    "caller_did": "did:example:caller",
+                    "nested": [1, "two", {"three": 3}],
+                }),
+                value_kind: ScriptValueKind::Object,
+            }
+        );
+    }
+}
