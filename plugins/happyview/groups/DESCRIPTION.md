@@ -8,7 +8,7 @@ It reads each group's host live, as the caller, and never caches or indexes. Rem
 local groups = require("happyview.groups")
 
 for _, group in ipairs(groups.list_groups()) do
-  if groups.can(group.did, ctx.caller_did, "manage=create") then
+  if groups.can(group.did, ctx.caller_did, "space:*?manage=create") then
     -- ...
   end
 end

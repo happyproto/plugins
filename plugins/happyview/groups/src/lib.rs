@@ -2,10 +2,9 @@
 //! read goes to the group's host as the caller, so a removed member loses
 //! access at once.
 
-#![cfg_attr(target_arch = "wasm32", no_std)]
-
 extern crate alloc;
 
+mod coverage;
 mod groups;
 mod nsid;
 
@@ -13,20 +12,41 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use happyview_plugin_sdk::host;
+use happyview_plugin_sdk::{abi, host};
 use happyview_plugin_sdk::{
-    json, library_plugin, ApiExport, ApiSurface, CallContext, CallerSpaceGetRecord,
-    CallerSpacesList, PluginError, PluginInfo, Value,
+    json, ApiExport, ApiSurface, CallContext, CallerSpaceGetRecord, CallerSpacesList, PluginError,
+    PluginInfo, Value,
 };
 
 use groups::{Did, Groups, Network, Standing};
 
 const SPACES_PAGE: u32 = 100;
 
-library_plugin! {
-    info: PluginInfo::new("happyview-groups", "Groups", "0.1.0"),
-    surface: surface,
-    call: dispatch,
+// `library_plugin!` emits a panic handler for `no_std`, and this plugin links
+// `std` through `happyview-scopes`, so it writes the same exports itself.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn alloc(size: u32) -> u32 {
+    abi::alloc_bytes(size)
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn dealloc(ptr: u32, size: u32) {
+    abi::free_bytes(ptr, size)
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn plugin_info() -> i64 {
+    abi::return_ok(&PluginInfo::new("happyview-groups", "Groups", "0.1.0"))
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn get_api_surface() -> i64 {
+    abi::return_ok(&surface())
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn call(ptr: u32, len: u32) -> i64 {
+    abi::dispatch_call(ptr, len, dispatch)
 }
 
 fn surface() -> ApiSurface {

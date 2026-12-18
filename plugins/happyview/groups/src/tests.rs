@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::coverage::{self, Held};
 
 const GROUP: &str = "did:plc:group";
 const OTHER_GROUP: &str = "did:plc:other";
@@ -136,8 +137,15 @@ fn a_group() -> Fake {
         "self",
         json!({"joinPolicy": "approval"}),
     );
-    fake.role(GROUP, "admin", &["manage=create", "space:*?manage=update"]);
-    fake.role(GROUP, "member", &["rpc:org.atgrp.mod.submitReport"]);
+    fake.role(
+        GROUP,
+        "admin",
+        &[
+            "space:*?manage=create&manage=delete",
+            "space:*?manage=update",
+        ],
+    );
+    fake.role(GROUP, "member", &["rpc:org.atgrp.mod.submitReport?aud=*"]);
     fake.role(
         GROUP,
         "events",
@@ -221,11 +229,11 @@ fn a_member_can_do_what_any_of_their_roles_grants() {
     let can = |did: &str, permission: &str| {
         call(&fake, "can", json!([GROUP, did, permission])).unwrap() == json!(true)
     };
-    assert!(can(ALICE, "rpc:org.atgrp.mod.submitReport"));
+    assert!(can(ALICE, "rpc:org.atgrp.mod.submitReport?aud=*"));
     assert!(can(ALICE, "space:*?collection=com.atproto.label.record"));
-    assert!(!can(ALICE, "manage=create"));
-    assert!(!can(BOB, "rpc:org.atgrp.mod.submitReport"));
-    assert!(can(GROUP, "manage=create"));
+    assert!(!can(ALICE, "space:*?manage=create"));
+    assert!(!can(BOB, "rpc:org.atgrp.mod.submitReport?aud=*"));
+    assert!(can(GROUP, "space:*?manage=create"));
 }
 
 #[test]
@@ -233,7 +241,7 @@ fn a_role_with_no_record_grants_nothing() {
     let mut fake = a_group();
     fake.member(GROUP, BOB, &["ghost"]);
     assert_eq!(
-        call(&fake, "can", json!([GROUP, BOB, "manage=create"])).unwrap(),
+        call(&fake, "can", json!([GROUP, BOB, "space:*?manage=create"])).unwrap(),
         json!(false)
     );
     assert_eq!(
@@ -333,4 +341,132 @@ fn bad_arguments_are_refused() {
 #[test]
 fn the_surface_parses() {
     happyview_plugin_sdk::declarations::assert_surface_parses(&surface());
+}
+
+fn held(granted: &[&str]) -> impl Fn(&str) -> bool {
+    let group = Did::parse(GROUP).unwrap();
+    let granted: Vec<String> = granted.iter().map(|g| g.to_string()).collect();
+    move |asked| Held::new(&group, granted.iter().map(String::as_str)).covers(asked)
+}
+
+#[test]
+fn manage_ops_are_covered_one_by_one() {
+    let covers = held(&["space:*?manage=create&manage=delete"]);
+    assert!(covers("space:*?manage=create"));
+    assert!(covers("space:*?manage=delete&manage=create"));
+    assert!(!covers("space:*?manage=update"));
+    assert!(!covers("space:*?manage=create&manage=update"));
+
+    let covers = held(&["space:*?manage=create", "space:*?manage=delete"]);
+    assert!(covers("space:*?manage=create&manage=delete"));
+}
+
+#[test]
+fn any_space_type_covers_one_but_not_the_reverse() {
+    let covers = held(&["space:*?collection=com.atproto.label.record"]);
+    assert!(covers(
+        "space:org.atgrp.meta?collection=com.atproto.label.record"
+    ));
+    assert!(!covers("space:*?collection=org.atgrp.about"));
+
+    let covers = held(&["space:org.atgrp.meta?collection=com.atproto.label.record"]);
+    assert!(!covers("space:*?collection=com.atproto.label.record"));
+}
+
+#[test]
+fn a_self_authority_is_the_group() {
+    let covers = held(&["space:org.atgrp.meta?skey=self&collection=org.atgrp.about"]);
+    assert!(covers(
+        "space:org.atgrp.meta?authority=did:plc:group&skey=self&collection=org.atgrp.about"
+    ));
+    assert!(!covers(
+        "space:org.atgrp.meta?authority=did:plc:other&skey=self&collection=org.atgrp.about"
+    ));
+    assert!(!covers(
+        "space:org.atgrp.meta?authority=*&collection=org.atgrp.about"
+    ));
+}
+
+#[test]
+fn rpc_is_covered_by_its_method_and_audience() {
+    let covers = held(&["rpc:org.atgrp.mod.submitReport?aud=*"]);
+    assert!(covers("rpc:org.atgrp.mod.submitReport?aud=*"));
+    assert!(covers(
+        "rpc:org.atgrp.mod.submitReport?aud=did:web:host.example%23atgrp"
+    ));
+    assert!(!covers("rpc:org.atgrp.mod.submitAppeal?aud=*"));
+    assert!(!covers("rpc:org.atgrp.mod.submitReport"));
+
+    let covers = held(&["rpc:org.atgrp.mod.submitReport?aud=did:web:a.example%23atgrp"]);
+    assert!(covers(
+        "rpc:org.atgrp.mod.submitReport?aud=did:web:a.example%23atgrp"
+    ));
+    assert!(!covers(
+        "rpc:org.atgrp.mod.submitReport?aud=did:web:b.example%23atgrp"
+    ));
+    assert!(!covers("rpc:org.atgrp.mod.submitReport?aud=*"));
+}
+
+#[test]
+fn atgrp_permission_sets_are_expanded() {
+    let covers = held(&["include:org.atgrp.authManageAdmin"]);
+    assert!(covers("include:org.atgrp.authManageAdmin"));
+    assert!(covers("include:org.atgrp.authManageBasic"));
+    assert!(covers("include:org.atgrp.authManageMembers"));
+    assert!(covers("include:org.atgrp.authModerate"));
+    assert!(!covers("include:org.atgrp.authParticipate"));
+    assert!(covers(
+        "space:org.atgrp.members?skey=self&collection=org.atgrp.role&action=create"
+    ));
+    assert!(covers(
+        "rpc:org.atgrp.denyJoinRequest?aud=did:web:host.example%23atgrp"
+    ));
+
+    let covers = held(&["include:org.atgrp.authModerate"]);
+    assert!(!covers("include:org.atgrp.authManageAdmin"));
+    assert!(covers(
+        "space:org.atgrp.members?skey=self&collection=org.atgrp.membership&action=delete"
+    ));
+    assert!(!covers(
+        "space:org.atgrp.members?skey=self&collection=org.atgrp.membership&action=create"
+    ));
+    assert!(!covers("space:*?collection=com.atproto.label.record"));
+}
+
+#[test]
+fn another_apps_permission_set_is_only_itself() {
+    let covers = held(&["include:com.example.authFull"]);
+    assert!(covers("include:com.example.authFull"));
+    assert!(!covers("include:com.example.authBasic"));
+    assert!(!covers("repo:com.example.post"));
+
+    let covers = held(&["include:org.atgrp.authManageAdmin"]);
+    assert!(!covers("include:com.example.authFull"));
+}
+
+#[test]
+fn a_string_that_is_no_permission_needs_the_same_string() {
+    let covers = held(&["manage=create", "space:*?manage=create", "foo:*"]);
+    assert!(covers("manage=create"));
+    assert!(!covers("manage=delete"));
+    assert!(covers("foo:*"));
+    assert!(!covers("foo:bar"));
+    assert!(!covers("atproto"));
+    assert!(!covers("transition:generic"));
+    assert!(!covers("repo"));
+}
+
+#[test]
+fn every_bundled_set_expands_and_round_trips() {
+    for (nsid, lexicon) in coverage::SETS {
+        let set = coverage::permission_set(lexicon).unwrap();
+        assert!(!set.permissions.is_empty(), "{nsid}");
+        let include = format!("include:{nsid}");
+        let granted = coverage::expand(&Did::parse(GROUP).unwrap(), &include).unwrap();
+        assert_eq!(granted.len(), set.permissions.len(), "{nsid}");
+        assert!(held(&[&include])(&include), "{nsid}");
+        for permission in &granted {
+            assert!(held(&[permission])(permission), "{permission}");
+        }
+    }
 }
