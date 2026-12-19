@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use happyview_plugin_sdk::{abi, host};
 use happyview_plugin_sdk::{
     json, ApiExport, ApiSurface, CallContext, CallerSpaceGetRecord, CallerSpacesList, PluginError,
-    PluginInfo, Value,
+    PluginInfo, RecordAction, RecordDecision, RecordScriptEvent, Value,
 };
 
 use groups::{Did, Groups, Network, Standing};
@@ -47,6 +47,24 @@ pub extern "C" fn get_api_surface() -> i64 {
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn call(ptr: u32, len: u32) -> i64 {
     abi::dispatch_call(ptr, len, dispatch)
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn handle_record(ptr: u32, len: u32) -> i64 {
+    abi::dispatch_input(ptr, len, declaration)
+}
+
+/// A declaration is the account's `self` record, so one under any other key
+/// declares nothing and isn't indexed.
+fn declaration(event: &RecordScriptEvent) -> Result<RecordDecision, PluginError> {
+    Ok(match event.action {
+        RecordAction::Create | RecordAction::Update
+            if event.collection == nsid::DECLARATION && event.rkey != nsid::SELF_KEY =>
+        {
+            RecordDecision::Skip
+        }
+        _ => RecordDecision::Proceed,
+    })
 }
 
 fn surface() -> ApiSurface {

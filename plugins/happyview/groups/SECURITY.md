@@ -6,7 +6,7 @@ Only the latest release of this plugin gets fixes.
 
 ## What this plugin can do
 
-It declares `atproto:read` and `spaces:read`. It imports `host_atproto_resolve_identity`, `host_atproto_resolve_service`, `host_caller_spaces_list`, and `host_caller_space_get_record`, and nothing else. It writes nothing.
+It declares `atproto:read`, `spaces:read`, and `record_scripts:shipped`. It imports `host_atproto_resolve_identity`, `host_atproto_resolve_service`, `host_caller_spaces_list`, and `host_caller_space_get_record`, and nothing else. It writes nothing. Its record script runs only on `org.atgrp.declaration`, the lexicon it ships, and only keeps or drops a record.
 
 Every space read goes through the caller's own session, so it can read only what the caller could read themselves.
 
