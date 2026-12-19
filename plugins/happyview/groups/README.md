@@ -14,6 +14,12 @@ local who = groups.resolve("mygroup.example")   -- {did, handle, host}
 groups.is_member(card.did, ctx.caller_did)      -- boolean
 groups.roles(card.did, ctx.caller_did)          -- {"admin", "member"}
 groups.can(card.did, ctx.caller_did, "space:*?manage=create")
+
+local joined = groups.join("mygroup.example", { message = "Hi!" })
+if joined.status == "admitted" then
+  -- joined.membership is the new membership's {uri, cid}
+end
+groups.leave("mygroup.example")
 ```
 
 ## Surface
@@ -25,7 +31,16 @@ groups.can(card.did, ctx.caller_did, "space:*?manage=create")
 - `roles(group, did)` → the role keys in `did`'s membership.
 - `can(group, did, permission)` → boolean. True when the `permissions` of `did`'s roles, taken together, cover `permission`. The group's own DID can do anything. Per-space `read` and `write` grants live in each space's policy, not here.
 
+- `join(group, options?)` → the host's answer: `{status = "admitted", membership}`, or `{status = "pending", request}` while the group decides. `options` takes `invite`, the AT URI of an invite in the caller's inbox, and `message`, shown to the group with a request. The host admits the caller at once under an `open` join policy or with a valid invite, and refuses with `JoinClosed` when the group is invite-only.
+- `leave(group)` → nil. The host deletes the caller's membership.
+
 `group` can be a DID or a handle.
+
+## Joining and leaving
+
+A group's host accepts these calls only from the caller's own PDS, signed for them with service auth. So `join` and `leave` send them through the caller's PDS, with `atproto-proxy` naming the host's `#atgrp` service. The host's DID is the `did:web` of the address the group's DID document gives for it, and the plugin checks that DID's document names an `#atgrp` service at that address. A host that doesn't fails with `NOT_FOUND`, and nothing is sent.
+
+Neither call writes the caller's `org.atgrp.confirmation`, the record in the group's `members` space that apps showing a roster look for. Once the caller is admitted, write it from the app, and delete it when they leave.
 
 ## Coverage
 
@@ -47,3 +62,5 @@ The plugin's record script indexes a declaration only under the `self` key, the 
 ## Sign-in scope
 
 Every read is made as the caller, through a delegation token from their own PDS, so the app's OAuth sign-in must grant both group spaces: `space:org.atgrp.members?authority=*` and `space:org.atgrp.meta?authority=*`. Without the first, the caller's PDS refuses `listSpaces` and membership reads fail. Without the second, cards can't be read.
+
+`join` and `leave` also need `rpc:org.atgrp.requestJoin?aud=*` and `rpc:org.atgrp.leaveGroup?aud=*`. Without them, the call fails: HappyView refuses it with `NO_SESSION`, naming the scope it needs, where it knows the session's scopes, and the caller's PDS refuses it otherwise.

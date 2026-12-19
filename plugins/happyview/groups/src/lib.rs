@@ -1,6 +1,7 @@
 //! `happyview.groups`: Atmosphere Groups (`org.atgrp`) from scripts. Every
 //! read goes to the group's host as the caller, so a removed member loses
-//! access at once.
+//! access at once. Joining and leaving go to the host through the caller's
+//! own PDS.
 
 extern crate alloc;
 
@@ -14,8 +15,9 @@ use alloc::vec::Vec;
 
 use happyview_plugin_sdk::{abi, host};
 use happyview_plugin_sdk::{
-    json, ApiExport, ApiSurface, CallContext, CallerSpaceGetRecord, CallerSpacesList, PluginError,
-    PluginInfo, RecordAction, RecordDecision, RecordScriptEvent, Value,
+    json, ApiExport, ApiSurface, CallContext, CallerPdsProcedure, CallerSpaceGetRecord,
+    CallerSpacesList, PluginError, PluginInfo, RecordAction, RecordDecision, RecordScriptEvent,
+    Value,
 };
 
 use groups::{Did, Groups, Network, Standing};
@@ -69,7 +71,7 @@ fn declaration(event: &RecordScriptEvent) -> Result<RecordDecision, PluginError>
 
 fn surface() -> ApiSurface {
     ApiSurface::new("happyview.groups")
-        .describe("Atmosphere Groups: a user's groups, a group's card, and its members' roles and permissions")
+        .describe("Atmosphere Groups: a user's groups, a group's card, its members' roles and permissions, and joining and leaving")
         .named_type(
             "Identity",
             "A group's DID, handle and host",
@@ -131,6 +133,35 @@ fn surface() -> ApiSurface {
                 .param("permission", "string", "A permission, as role records write it")
                 .returns(json!("boolean")),
         )
+        .named_type(
+            "JoinOptions",
+            "An invite to redeem, and a message for the group",
+            json!({"type": "object", "properties": [
+                {"name": "invite", "type": "string?"},
+                {"name": "message", "type": "string?"}
+            ]}),
+        )
+        .named_type(
+            "Joined",
+            "The host's answer to a join: admitted with the membership, or pending with the request",
+            json!({"type": "object", "properties": [
+                {"name": "status", "type": "string"},
+                {"name": "membership", "type": "object?"},
+                {"name": "request", "type": "object?"}
+            ]}),
+        )
+        .export(
+            ApiExport::function("join")
+                .describe("Ask to join a group as the caller, or redeem an invite")
+                .param("group", "string", "The group's DID or handle")
+                .param("options", "JoinOptions?", "An invite in the caller's inbox, and a message")
+                .returns(json!("Joined")),
+        )
+        .export(
+            ApiExport::function("leave")
+                .describe("Leave a group as the caller")
+                .param("group", "string", "The group's DID or handle"),
+        )
 }
 
 fn dispatch(function: &str, args: &[Value], ctx: &CallContext) -> Result<Value, PluginError> {
@@ -169,6 +200,33 @@ fn run<N: Network>(
             let (group, member) = group_and_member(groups, args)?;
             let permission = str_arg(args, 2, "permission")?;
             Ok(json!(groups.can(&group, &member, &permission)?))
+        }
+        "join" => {
+            let group = groups.group_did(&str_arg(args, 0, "group")?)?;
+            // A Lua script's empty table arrives as an empty array.
+            let options = args
+                .get(1)
+                .filter(|v| !v.is_null() && !v.as_array().is_some_and(Vec::is_empty));
+            if options.is_some_and(|o| !o.is_object()) {
+                return Err(PluginError::bad_input("options must be a table"));
+            }
+            let option = |name: &str| -> Result<Option<String>, PluginError> {
+                match options.map(|o| &o[name]) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(Value::String(s)) => Ok(Some(s.clone())),
+                    Some(_) => Err(PluginError::bad_input(format!("{name} must be a string"))),
+                }
+            };
+            groups.join(
+                &group,
+                option("invite")?.as_deref(),
+                option("message")?.as_deref(),
+            )
+        }
+        "leave" => {
+            let group = groups.group_did(&str_arg(args, 0, "group")?)?;
+            groups.leave(&group)?;
+            Ok(Value::Null)
         }
         other => Err(PluginError::unknown_function(other)),
     }
@@ -243,6 +301,23 @@ impl Network for Host {
             repo: repo.to_string(),
             collection: collection.to_string(),
             rkey: rkey.to_string(),
+        })
+    }
+
+    fn did_document(&self, did: &str) -> Result<Option<Value>, PluginError> {
+        host::atproto_resolve_did_doc(did)
+    }
+
+    fn caller_procedure(
+        &self,
+        method: &str,
+        input: Value,
+        proxy: &str,
+    ) -> Result<Value, PluginError> {
+        host::caller_pds_procedure(&CallerPdsProcedure {
+            method: method.to_string(),
+            input,
+            proxy: proxy.to_string(),
         })
     }
 }

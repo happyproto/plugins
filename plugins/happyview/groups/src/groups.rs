@@ -30,6 +30,15 @@ pub trait Network {
         collection: &str,
         rkey: &str,
     ) -> Result<Option<Value>, PluginError>;
+    /// A DID's document, or `None` when it has none.
+    fn did_document(&self, did: &str) -> Result<Option<Value>, PluginError>;
+    /// A procedure sent through the caller's own PDS to `proxy`.
+    fn caller_procedure(
+        &self,
+        method: &str,
+        input: Value,
+        proxy: &str,
+    ) -> Result<Value, PluginError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -193,6 +202,68 @@ impl<'a, N: Network> Groups<'a, N> {
         Ok(Some(granted))
     }
 
+    /// Ask to join `group` as the caller, redeeming `invite` when given. The
+    /// host's answer: `admitted` with the `membership`, or `pending` with the
+    /// `request`.
+    pub fn join(
+        &self,
+        group: &Did,
+        invite: Option<&str>,
+        message: Option<&str>,
+    ) -> Result<Value, PluginError> {
+        let mut input = Map::new();
+        input.insert("group".into(), json!(group.as_str()));
+        if let Some(invite) = invite {
+            input.insert("invite".into(), json!(invite));
+        }
+        if let Some(message) = message {
+            input.insert("message".into(), json!(message));
+        }
+        let service = self.host_service(group)?;
+        self.net
+            .caller_procedure(nsid::REQUEST_JOIN, Value::Object(input), &service)
+    }
+
+    /// Leave `group` as the caller.
+    pub fn leave(&self, group: &Did) -> Result<(), PluginError> {
+        let service = self.host_service(group)?;
+        self.net.caller_procedure(
+            nsid::LEAVE_GROUP,
+            json!({"group": group.as_str()}),
+            &service,
+        )?;
+        Ok(())
+    }
+
+    /// The `#atgrp` service of `group`'s host, for the caller's PDS to relay
+    /// member calls to: the `did:web` of the host's address, when that DID's
+    /// document names an `#atgrp` service there.
+    pub fn host_service(&self, group: &Did) -> Result<String, PluginError> {
+        let not_found = |why: String| {
+            PluginError::new(
+                "NOT_FOUND",
+                format!("can't call {}'s host: {why}", group.as_str()),
+            )
+        };
+        let host = self
+            .net
+            .resolve_host(group.as_str())?
+            .ok_or_else(|| not_found("its DID document names no host".into()))?;
+        let did = web_did(&host)
+            .ok_or_else(|| not_found(format!("{host} isn't an address a did:web can name")))?;
+        let document = self
+            .net
+            .did_document(&did)?
+            .ok_or_else(|| not_found(format!("{did} has no DID document")))?;
+        if !serves_groups(&document, &did, &host) {
+            return Err(not_found(format!(
+                "{did} names no #{} service at {host}",
+                nsid::HOST_SERVICE
+            )));
+        }
+        Ok(format!("{did}#{}", nsid::HOST_SERVICE))
+    }
+
     pub fn can(&self, group: &Did, member: &Did, permission: &str) -> Result<bool, PluginError> {
         let standing = self.standing(group, member)?;
         Ok(self.permissions(group, &standing)?.is_none_or(|granted| {
@@ -221,6 +292,39 @@ impl<'a, N: Network> Groups<'a, N> {
             .space_record(space, group.as_str(), collection, rkey)?
             .map(|found| found["value"].clone()))
     }
+}
+
+/// The `did:web` of an `http` or `https` origin, with a port written `%3A`.
+/// An address with a path has none.
+pub fn web_did(origin: &str) -> Option<String> {
+    let authority = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))?
+        .trim_end_matches('/');
+    let valid = !authority.is_empty()
+        && authority
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
+    valid.then(|| format!("did:web:{}", authority.replace(':', "%3A")))
+}
+
+/// Whether `document` names an `#atgrp` service at `host`.
+fn serves_groups(document: &Value, did: &str, host: &str) -> bool {
+    let id = format!("#{}", nsid::HOST_SERVICE);
+    let full_id = format!("{did}{id}");
+    document["service"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|service| {
+            let named = service["id"]
+                .as_str()
+                .is_some_and(|s| s == id || s == full_id);
+            let at_host = service["serviceEndpoint"]
+                .as_str()
+                .is_some_and(|e| e.trim_end_matches('/') == host.trim_end_matches('/'));
+            named && at_host
+        })
 }
 
 /// The host's way of saying a space or record is no longer the caller's to
