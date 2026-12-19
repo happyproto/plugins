@@ -38,7 +38,7 @@ groups.leave("mygroup.example")
 
 ## Joining and leaving
 
-A group's host accepts these calls only from the caller's own PDS, signed for them with service auth. So `join` and `leave` send them through the caller's PDS, with `atproto-proxy` naming the host's `#atgrp` service. The host's DID is the `did:web` of the address the group's DID document gives for it, and the plugin checks that DID's document names an `#atgrp` service at that address. A host that doesn't fails with `NOT_FOUND`, and nothing is sent.
+A group's host accepts these calls only from the caller's own PDS, signed for them with service auth. So `join` and `leave` send them through the caller's PDS, with `atproto-proxy` naming the host's `#atgrp` service. The host's DID is the `did:web` of the `https` address the group's DID document gives for it, and the plugin checks that DID's document names an `#atgrp` service at that address. A host without an `https` address, or whose document doesn't name that service, fails with `NOT_FOUND`, and nothing is sent.
 
 Neither call writes the caller's `org.atgrp.confirmation`, the record in the group's `members` space that apps showing a roster look for. Once the caller is admitted, write it from the app, and delete it when they leave.
 

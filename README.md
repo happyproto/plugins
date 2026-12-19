@@ -64,7 +64,7 @@ Library plugins expose functions to HappyView scripts (`require("<namespace>")` 
 | `happyview-atproto` | `happyview.atproto` | `atproto:read`, `attest:sign` | `resolve_service_endpoint`, `blob_download`, `get_labels`, `get_labels_batch`, `sign`, `verify_signature` |
 | `happyview-linked-repos` | `happyview.linked_repos` | `linked_repos:use` | `list`, `get(did)` builder: `create_record`, `put_record`, `delete_record`, `upload_blob`, `call` |
 | `happyview-jobs` | `happyview.jobs` | `jobs:create`, `jobs:read`, `jobs:read_any` | `create(job_type, input, opts?)`, `get(id)`, `get_any(id)`, `list_any(opts?)` |
-| `happyview-groups` | `happyview.groups` | `atproto:read`, `spaces:read` | `resolve(group)`, `group(group)`, `list_groups(did?)`, `is_member(group, did)`, `roles(group, did)`, `can(group, did, permission)` |
+| `happyview-groups` | `happyview.groups` | `atproto:read`, `spaces:read`, `caller:proxy` | `resolve(group)`, `group(group)`, `list_groups(did?)`, `is_member(group, did)`, `roles(group, did)`, `can(group, did, permission)`, `join(group, options?)`, `leave(group)` |
 | `happyview-spaces` | `happyview.spaces` | `spaces:read`, `spaces:write` | `create`, `accept_invite`, `info(uri)`, `query`, `get(uri)` builder: `write_record`, `put_record`, `delete_record`, `add_member`, `set_member`, `remove_member`, `update`, `delete`, `create_invite`, `members`, `is_member`, `access`, `records` |
 
 Requires HappyView v3 (plugin API `api_version` `"2"`).
