@@ -1,4 +1,4 @@
-Lets scripts work with [Atmosphere Groups](https://www.atmospheregroups.org/spec/): the groups a signed-in user is in, a group's card, and whether someone is a member, which roles they hold, and what those roles let them do.
+Lets scripts work with [Atmosphere Groups](https://www.atmospheregroups.org/spec/): the groups a signed-in user is in, a group's card, and whether someone is a member, which roles they hold, and what those roles let them do. It can also join and leave a group as the user.
 
 It reads each group's host live, as the caller, and never caches what it reads. Removing someone from a group takes effect on their next call. The one thing it indexes is group declarations, so apps can find groups.
 
@@ -16,4 +16,4 @@ end
 
 ## Capabilities
 
-`atproto:read`, to resolve a group's handle and host, `spaces:read`, to read the caller's spaces and the group's `meta` and `members` spaces as the caller, and `record_scripts:shipped`, to check each declaration before it's indexed.
+`atproto:read`, to resolve a group's handle, host, and the host's DID document, `spaces:read`, to read the caller's spaces and the group's `meta` and `members` spaces as the caller, `caller:proxy`, to join and leave a group through the caller's own PDS, and `record_scripts:shipped`, to check each declaration before it's indexed.

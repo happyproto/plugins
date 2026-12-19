@@ -13,6 +13,11 @@ pub const CONFIG: &str = "org.atgrp.config";
 pub const MEMBERSHIP: &str = "org.atgrp.membership";
 pub const ROLE: &str = "org.atgrp.role";
 
+pub const REQUEST_JOIN: &str = "org.atgrp.requestJoin";
+pub const LEAVE_GROUP: &str = "org.atgrp.leaveGroup";
+/// The service id a group host serves the group methods under.
+pub const HOST_SERVICE: &str = "atgrp";
+
 /// `at:space/<authority>/<type>/self`
 pub fn space_uri(authority: &str, space_type: &str) -> String {
     format!("at:space/{authority}/{space_type}/{SELF_KEY}")

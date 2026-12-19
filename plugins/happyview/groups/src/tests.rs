@@ -17,6 +17,9 @@ struct Fake {
     records: BTreeMap<(String, String, String, String), Value>,
     refused: BTreeMap<String, &'static str>,
     reads: RefCell<Vec<String>>,
+    documents: BTreeMap<String, Value>,
+    answer: Option<Value>,
+    procedures: RefCell<Vec<(String, Value, String)>>,
 }
 
 impl Fake {
@@ -97,6 +100,22 @@ impl Network for Fake {
             .records
             .get(&(space.into(), repo.into(), collection.into(), rkey.into()))
             .map(|value| json!({"uri": "x", "value": value})))
+    }
+
+    fn did_document(&self, did: &str) -> Result<Option<Value>, PluginError> {
+        Ok(self.documents.get(did).cloned())
+    }
+
+    fn caller_procedure(
+        &self,
+        method: &str,
+        input: Value,
+        proxy: &str,
+    ) -> Result<Value, PluginError> {
+        self.procedures
+            .borrow_mut()
+            .push((method.into(), input, proxy.into()));
+        Ok(self.answer.clone().unwrap_or(Value::Null))
     }
 }
 
@@ -519,4 +538,180 @@ fn the_manifest_scripts_only_the_declaration_it_ships() {
         shipped["defs"]["main"]["key"],
         format!("literal:{}", nsid::SELF_KEY)
     );
+}
+
+const HOST: &str = "https://groups.example";
+const HOST_DID: &str = "did:web:groups.example";
+
+/// A group whose host's `did:web` document names its `#atgrp` service.
+fn a_hosted_group() -> Fake {
+    let mut fake = Fake::default();
+    fake.hosts.insert(GROUP.into(), HOST.into());
+    fake.documents.insert(
+        HOST_DID.into(),
+        json!({"id": HOST_DID, "service": [
+            {"id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": HOST},
+            {"id": "#atgrp", "type": "AtgrpHost", "serviceEndpoint": format!("{HOST}/")}
+        ]}),
+    );
+    fake
+}
+
+#[test]
+fn joining_asks_the_groups_host_through_the_callers_pds() {
+    let mut fake = a_hosted_group();
+    fake.answer =
+        Some(json!({"status": "pending", "request": {"createdAt": "2026-12-01T00:00:00Z"}}));
+
+    let answer = call(&fake, "join", json!([GROUP, {"message": "hi"}])).unwrap();
+    assert_eq!(answer["status"], "pending");
+    assert_eq!(
+        fake.procedures.take(),
+        [(
+            nsid::REQUEST_JOIN.to_string(),
+            json!({"group": GROUP, "message": "hi"}),
+            format!("{HOST_DID}#atgrp"),
+        )]
+    );
+
+    let invite = "at://did:plc:group/org.atgrp.invite/1";
+    call(&fake, "join", json!([GROUP, {"invite": invite}])).unwrap();
+    call(&fake, "join", json!([GROUP, []])).unwrap();
+    call(&fake, "join", json!([GROUP])).unwrap();
+    let inputs: Vec<Value> = fake
+        .procedures
+        .take()
+        .into_iter()
+        .map(|(_, input, _)| input)
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            json!({"group": GROUP, "invite": invite}),
+            json!({"group": GROUP}),
+            json!({"group": GROUP}),
+        ]
+    );
+}
+
+#[test]
+fn leaving_asks_the_groups_host_through_the_callers_pds() {
+    let mut fake = a_hosted_group();
+    fake.identities.insert(
+        "group.example".into(),
+        (GROUP.into(), Some("group.example".into())),
+    );
+
+    assert_eq!(
+        call(&fake, "leave", json!(["group.example"])).unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        fake.procedures.take(),
+        [(
+            nsid::LEAVE_GROUP.to_string(),
+            json!({"group": GROUP}),
+            format!("{HOST_DID}#atgrp"),
+        )]
+    );
+}
+
+#[test]
+fn join_options_must_be_strings_in_a_table() {
+    let fake = a_hosted_group();
+    for args in [
+        json!([GROUP, "hi"]),
+        json!([GROUP, {"message": 1}]),
+        json!([GROUP, {"invite": true}]),
+        json!([]),
+    ] {
+        let err = call(&fake, "join", args.clone()).unwrap_err();
+        assert_eq!(err.code, "BAD_INPUT", "{args}");
+    }
+    assert!(fake.procedures.take().is_empty());
+}
+
+/// Nothing is sent unless the host's `did:web` names an `#atgrp` service at
+/// the host itself.
+#[test]
+fn a_host_that_names_no_groups_service_there_is_not_called() {
+    let mut no_host = a_hosted_group();
+    no_host.hosts.clear();
+
+    let mut no_document = a_hosted_group();
+    no_document.documents.clear();
+
+    let mut no_service = a_hosted_group();
+    no_service.documents.insert(
+        HOST_DID.into(),
+        json!({"id": HOST_DID, "service": [
+            {"id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": HOST}
+        ]}),
+    );
+
+    let mut elsewhere = a_hosted_group();
+    elsewhere.documents.insert(
+        HOST_DID.into(),
+        json!({"id": HOST_DID, "service": [
+            {"id": "#atgrp", "type": "AtgrpHost", "serviceEndpoint": "https://elsewhere.example"}
+        ]}),
+    );
+
+    let mut with_path = a_hosted_group();
+    with_path.hosts.insert(GROUP.into(), format!("{HOST}/host"));
+
+    let mut plain_http = a_hosted_group();
+    plain_http
+        .hosts
+        .insert(GROUP.into(), "http://groups.example".into());
+    plain_http.documents.insert(
+        HOST_DID.into(),
+        json!({"id": HOST_DID, "service": [
+            {"id": "#atgrp", "type": "AtgrpHost", "serviceEndpoint": "http://groups.example"}
+        ]}),
+    );
+
+    for fake in [
+        no_host,
+        no_document,
+        no_service,
+        elsewhere,
+        with_path,
+        plain_http,
+    ] {
+        let err = call(&fake, "join", json!([GROUP])).unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND", "{}", err.message);
+        let err = call(&fake, "leave", json!([GROUP])).unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND", "{}", err.message);
+        assert!(fake.procedures.take().is_empty());
+    }
+}
+
+#[test]
+fn a_hosts_did_web_names_its_address() {
+    assert_eq!(
+        groups::web_did("https://groups.example").as_deref(),
+        Some("did:web:groups.example")
+    );
+    assert_eq!(
+        groups::web_did("https://groups.example/").as_deref(),
+        Some("did:web:groups.example")
+    );
+    assert_eq!(
+        groups::web_did("https://localhost:2600").as_deref(),
+        Some("did:web:localhost%3A2600")
+    );
+    for origin in [
+        "http://groups.example",
+        "http://localhost:2600",
+        "HTTPS://groups.example",
+        "wss://groups.example",
+        "groups.example",
+        "https://",
+        "https://groups.example/path",
+        "https://user@groups.example",
+        "ftp://groups.example",
+    ] {
+        assert_eq!(groups::web_did(origin), None, "{origin}");
+    }
 }
