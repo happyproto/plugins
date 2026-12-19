@@ -7,6 +7,7 @@ pub const MEMBERS_SPACE: &str = "org.atgrp.members";
 pub const META_SPACE: &str = "org.atgrp.meta";
 pub const SELF_KEY: &str = "self";
 
+pub const DECLARATION: &str = "org.atgrp.declaration";
 pub const ABOUT: &str = "org.atgrp.about";
 pub const CONFIG: &str = "org.atgrp.config";
 pub const MEMBERSHIP: &str = "org.atgrp.membership";

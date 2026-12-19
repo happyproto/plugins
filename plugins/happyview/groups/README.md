@@ -42,6 +42,8 @@ groups.can(card.did, ctx.caller_did, "space:*?manage=create")
 
 The plugin ships `org.atgrp.declaration`, the record a group publishes in its public repo so apps can find it. On a HappyView that supports plugin lexicons, installing the plugin adds it as an indexed lexicon the plugin owns, and removing the plugin asks whether to keep it. Older versions ignore it.
 
+The plugin's record script indexes a declaration only under the `self` key, the one the spec gives it, and drops one under any other key.
+
 ## Sign-in scope
 
 Every read is made as the caller, through a delegation token from their own PDS, so the app's OAuth sign-in must grant both group spaces: `space:org.atgrp.members?authority=*` and `space:org.atgrp.meta?authority=*`. Without the first, the caller's PDS refuses `listSpaces` and membership reads fail. Without the second, cards can't be read.

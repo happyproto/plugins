@@ -6,7 +6,7 @@
   "plugin_type": "library",
   "namespace": "happyview.groups",
   "description": "Atmosphere Groups from scripts: a user's groups, a group's card, and its members' roles and permissions, read live from each group's host.",
-  "capabilities": ["atproto:read", "spaces:read"],
+  "capabilities": ["atproto:read", "spaces:read", "record_scripts:shipped"],
   "allowed_hosts": [],
   "dependencies": [],
   "lexicons": [
@@ -26,5 +26,6 @@
       }
     }
   ],
+  "record_scripts": ["org.atgrp.declaration"],
   "wasm_file": "happyview-groups.wasm"
 }

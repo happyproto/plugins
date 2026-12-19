@@ -470,3 +470,53 @@ fn every_bundled_set_expands_and_round_trips() {
         }
     }
 }
+
+fn declared(action: RecordAction, rkey: &str) -> RecordDecision {
+    let record = (action != RecordAction::Delete).then(|| json!({"$type": nsid::DECLARATION}));
+    declaration(&RecordScriptEvent {
+        action,
+        uri: format!("at://{GROUP}/{}/{rkey}", nsid::DECLARATION),
+        did: GROUP.into(),
+        collection: nsid::DECLARATION.into(),
+        rkey: rkey.into(),
+        record,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_declaration_is_indexed_only_under_self() {
+    for action in [RecordAction::Create, RecordAction::Update] {
+        assert_eq!(declared(action, "self"), RecordDecision::Proceed);
+        assert_eq!(declared(action, "3lxyz"), RecordDecision::Skip);
+    }
+    assert_eq!(
+        declared(RecordAction::Delete, "self"),
+        RecordDecision::Proceed
+    );
+    assert_eq!(
+        declared(RecordAction::Delete, "3lxyz"),
+        RecordDecision::Proceed
+    );
+}
+
+#[test]
+fn the_manifest_scripts_only_the_declaration_it_ships() {
+    let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
+    assert_eq!(manifest["record_scripts"], json!([nsid::DECLARATION]));
+    assert!(manifest["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("record_scripts:shipped")));
+    let shipped = manifest["lexicons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|lexicon| lexicon["id"] == nsid::DECLARATION)
+        .unwrap();
+    assert_eq!(shipped["defs"]["main"]["type"], "record");
+    assert_eq!(
+        shipped["defs"]["main"]["key"],
+        format!("literal:{}", nsid::SELF_KEY)
+    );
+}
