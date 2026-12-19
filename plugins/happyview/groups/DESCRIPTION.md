@@ -16,4 +16,4 @@ end
 
 ## Capabilities
 
-`atproto:read`, to resolve a group's handle, host, and the host's DID document, `spaces:read`, to read the caller's spaces and the group's `meta` and `members` spaces as the caller, `caller:call`, to join and leave a group through the caller's own PDS, and `record_scripts:shipped`, to check each declaration before it's indexed.
+`atproto:read`, to resolve a group's handle, host, and the host's DID document, `spaces:read`, to read the caller's spaces and the group's `meta` and `members` spaces as the caller, `caller:proxy`, to join and leave a group through the caller's own PDS, and `record_scripts:shipped`, to check each declaration before it's indexed.

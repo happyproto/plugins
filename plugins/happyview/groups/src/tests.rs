@@ -660,7 +660,25 @@ fn a_host_that_names_no_groups_service_there_is_not_called() {
     let mut with_path = a_hosted_group();
     with_path.hosts.insert(GROUP.into(), format!("{HOST}/host"));
 
-    for fake in [no_host, no_document, no_service, elsewhere, with_path] {
+    let mut plain_http = a_hosted_group();
+    plain_http
+        .hosts
+        .insert(GROUP.into(), "http://groups.example".into());
+    plain_http.documents.insert(
+        HOST_DID.into(),
+        json!({"id": HOST_DID, "service": [
+            {"id": "#atgrp", "type": "AtgrpHost", "serviceEndpoint": "http://groups.example"}
+        ]}),
+    );
+
+    for fake in [
+        no_host,
+        no_document,
+        no_service,
+        elsewhere,
+        with_path,
+        plain_http,
+    ] {
         let err = call(&fake, "join", json!([GROUP])).unwrap_err();
         assert_eq!(err.code, "NOT_FOUND", "{}", err.message);
         let err = call(&fake, "leave", json!([GROUP])).unwrap_err();
@@ -680,10 +698,14 @@ fn a_hosts_did_web_names_its_address() {
         Some("did:web:groups.example")
     );
     assert_eq!(
-        groups::web_did("http://localhost:2600").as_deref(),
+        groups::web_did("https://localhost:2600").as_deref(),
         Some("did:web:localhost%3A2600")
     );
     for origin in [
+        "http://groups.example",
+        "http://localhost:2600",
+        "HTTPS://groups.example",
+        "wss://groups.example",
         "groups.example",
         "https://",
         "https://groups.example/path",

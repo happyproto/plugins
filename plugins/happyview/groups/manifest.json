@@ -6,7 +6,7 @@
   "plugin_type": "library",
   "namespace": "happyview.groups",
   "description": "Atmosphere Groups from scripts: a user's groups, a group's card, and its members' roles and permissions, read live from each group's host, and joining and leaving through the user's own PDS.",
-  "capabilities": ["atproto:read", "spaces:read", "caller:call", "record_scripts:shipped"],
+  "capabilities": ["atproto:read", "spaces:read", "caller:proxy", "record_scripts:shipped"],
   "allowed_hosts": [],
   "dependencies": [],
   "lexicons": [

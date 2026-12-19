@@ -294,13 +294,10 @@ impl<'a, N: Network> Groups<'a, N> {
     }
 }
 
-/// The `did:web` of an `http` or `https` origin, with a port written `%3A`.
-/// An address with a path has none.
+/// The `did:web` of an `https` origin, with a port written `%3A`. Any other
+/// scheme, or an address with a path, has none.
 pub fn web_did(origin: &str) -> Option<String> {
-    let authority = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))?
-        .trim_end_matches('/');
+    let authority = origin.strip_prefix("https://")?.trim_end_matches('/');
     let valid = !authority.is_empty()
         && authority
             .bytes()
