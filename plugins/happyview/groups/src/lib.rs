@@ -1,0 +1,251 @@
+//! `happyview.groups`: Atmosphere Groups (`org.atgrp`) from scripts. Every
+//! read goes to the group's host as the caller, so a removed member loses
+//! access at once.
+
+extern crate alloc;
+
+mod coverage;
+mod groups;
+mod nsid;
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use happyview_plugin_sdk::{abi, host};
+use happyview_plugin_sdk::{
+    json, ApiExport, ApiSurface, CallContext, CallerSpaceGetRecord, CallerSpacesList, PluginError,
+    PluginInfo, RecordAction, RecordDecision, RecordScriptEvent, Value,
+};
+
+use groups::{Did, Groups, Network, Standing};
+
+const SPACES_PAGE: u32 = 100;
+
+// `library_plugin!` emits a panic handler for `no_std`, and this plugin links
+// `std` through `happyview-scopes`, so it writes the same exports itself.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn alloc(size: u32) -> u32 {
+    abi::alloc_bytes(size)
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn dealloc(ptr: u32, size: u32) {
+    abi::free_bytes(ptr, size)
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn plugin_info() -> i64 {
+    abi::return_ok(&PluginInfo::new("happyview-groups", "Groups", "0.1.0"))
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn get_api_surface() -> i64 {
+    abi::return_ok(&surface())
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn call(ptr: u32, len: u32) -> i64 {
+    abi::dispatch_call(ptr, len, dispatch)
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn handle_record(ptr: u32, len: u32) -> i64 {
+    abi::dispatch_input(ptr, len, declaration)
+}
+
+/// A declaration is the account's `self` record, so one under any other key
+/// declares nothing and isn't indexed.
+fn declaration(event: &RecordScriptEvent) -> Result<RecordDecision, PluginError> {
+    Ok(match event.action {
+        RecordAction::Create | RecordAction::Update
+            if event.collection == nsid::DECLARATION && event.rkey != nsid::SELF_KEY =>
+        {
+            RecordDecision::Skip
+        }
+        _ => RecordDecision::Proceed,
+    })
+}
+
+fn surface() -> ApiSurface {
+    ApiSurface::new("happyview.groups")
+        .describe("Atmosphere Groups: a user's groups, a group's card, and its members' roles and permissions")
+        .named_type(
+            "Identity",
+            "A group's DID, handle and host",
+            json!({"type": "object", "properties": [
+                {"name": "did", "type": "string"},
+                {"name": "handle", "type": "string?"},
+                {"name": "host", "type": "string?"}
+            ]}),
+        )
+        .named_type(
+            "Group",
+            "A group's card, from about and config in its meta space",
+            json!({"type": "object", "properties": [
+                {"name": "did", "type": "string"},
+                {"name": "display_name", "type": "string?"},
+                {"name": "description", "type": "string?"},
+                {"name": "avatar", "type": "object?"},
+                {"name": "website", "type": "string?"},
+                {"name": "join_policy", "type": "string?"}
+            ]}),
+        )
+        .export(
+            ApiExport::function("resolve")
+                .describe("A group's DID, handle and host")
+                .param("group", "string", "The group's DID or handle")
+                .returns(json!("Identity")),
+        )
+        .export(
+            ApiExport::function("group")
+                .describe("A group's card, or nil when its meta space has none")
+                .param("group", "string", "The group's DID or handle")
+                .returns(json!("Group?")),
+        )
+        .export(
+            ApiExport::function("list_groups")
+                .describe("The groups the caller is a member of")
+                .param("did", "string?", "The caller's DID; defaults to the caller")
+                .returns(json!("Group[]")),
+        )
+        .export(
+            ApiExport::function("is_member")
+                .describe("Whether someone has a membership in the group")
+                .param("group", "string", "The group's DID or handle")
+                .param("did", "string", "The person's DID")
+                .returns(json!("boolean")),
+        )
+        .export(
+            ApiExport::function("roles")
+                .describe("The role keys someone's membership gives them")
+                .param("group", "string", "The group's DID or handle")
+                .param("did", "string", "The person's DID")
+                .returns(json!("string[]")),
+        )
+        .export(
+            ApiExport::function("can")
+                .describe("Whether someone's roles grant a group-wide permission")
+                .param("group", "string", "The group's DID or handle")
+                .param("did", "string", "The person's DID")
+                .param("permission", "string", "A permission, as role records write it")
+                .returns(json!("boolean")),
+        )
+}
+
+fn dispatch(function: &str, args: &[Value], ctx: &CallContext) -> Result<Value, PluginError> {
+    run(&Groups::new(&Host), function, args, ctx)
+}
+
+fn run<N: Network>(
+    groups: &Groups<'_, N>,
+    function: &str,
+    args: &[Value],
+    ctx: &CallContext,
+) -> Result<Value, PluginError> {
+    match function {
+        "resolve" => groups.resolve(&str_arg(args, 0, "group")?),
+        "group" => {
+            let group = groups.group_did(&str_arg(args, 0, "group")?)?;
+            Ok(groups.card(&group)?.unwrap_or(Value::Null))
+        }
+        "list_groups" => {
+            let member = caller_or(args.first(), ctx)?;
+            Ok(Value::Array(groups.list_groups(&member)?))
+        }
+        "is_member" => {
+            let (group, member) = group_and_member(groups, args)?;
+            Ok(json!(groups.standing(&group, &member)?.is_member()))
+        }
+        "roles" => {
+            let (group, member) = group_and_member(groups, args)?;
+            let roles = match groups.standing(&group, &member)? {
+                Standing::Member { roles } => roles,
+                Standing::Group | Standing::Outsider => Vec::new(),
+            };
+            Ok(json!(roles))
+        }
+        "can" => {
+            let (group, member) = group_and_member(groups, args)?;
+            let permission = str_arg(args, 2, "permission")?;
+            Ok(json!(groups.can(&group, &member, &permission)?))
+        }
+        other => Err(PluginError::unknown_function(other)),
+    }
+}
+
+/// `list_groups` reads the caller's own PDS, so it lists only the caller's
+/// groups.
+fn caller_or(given: Option<&Value>, ctx: &CallContext) -> Result<Did, PluginError> {
+    let caller = ctx
+        .caller_did
+        .as_deref()
+        .ok_or_else(|| PluginError::new("NO_SESSION", "list_groups needs a signed-in caller"))?;
+    match given.and_then(Value::as_str) {
+        Some(did) if did != caller => Err(PluginError::bad_input(format!(
+            "list_groups lists the caller's own groups, and {did} is not the caller"
+        ))),
+        _ => Did::parse(caller),
+    }
+}
+
+fn group_and_member<N: Network>(
+    groups: &Groups<'_, N>,
+    args: &[Value],
+) -> Result<(Did, Did), PluginError> {
+    let group = groups.group_did(&str_arg(args, 0, "group")?)?;
+    let member = Did::parse(&str_arg(args, 1, "did")?)?;
+    Ok((group, member))
+}
+
+fn str_arg(args: &[Value], index: usize, name: &str) -> Result<String, PluginError> {
+    args.get(index)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| PluginError::bad_input(format!("{name} must be a string")))
+}
+
+struct Host;
+
+impl Network for Host {
+    fn resolve_identity(&self, identifier: &str) -> Result<(String, Option<String>), PluginError> {
+        let resolved = host::atproto_resolve_identity(identifier)?;
+        Ok((resolved.did, resolved.handle))
+    }
+
+    fn resolve_host(&self, did: &str) -> Result<Option<String>, PluginError> {
+        host::atproto_resolve_service(did)
+    }
+
+    fn caller_spaces(
+        &self,
+        space_type: &str,
+        cursor: Option<String>,
+    ) -> Result<Value, PluginError> {
+        host::caller_spaces_list(&CallerSpacesList {
+            space_type: Some(space_type.to_string()),
+            space_did: None,
+            limit: Some(SPACES_PAGE),
+            cursor,
+        })
+    }
+
+    fn space_record(
+        &self,
+        space: &str,
+        repo: &str,
+        collection: &str,
+        rkey: &str,
+    ) -> Result<Option<Value>, PluginError> {
+        host::caller_space_get_record(&CallerSpaceGetRecord {
+            space: space.to_string(),
+            repo: repo.to_string(),
+            collection: collection.to_string(),
+            rkey: rkey.to_string(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
