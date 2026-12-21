@@ -6,7 +6,7 @@ Only the latest release of this plugin gets fixes.
 
 ## What this plugin can do
 
-It declares `spaces:read`, `spaces:write`, and `spaces:write:remote`, all **High tier**. `spaces:read` reads every hosted space's members and records, without checking the space's own read policy, so treat it as instance-wide read access to spaces. In a space hosted elsewhere, it reads records as the calling user. `spaces:write` creates spaces, accepts invites, and makes every mutating call on a space hosted here, always as the calling user with that user's own membership and access level. `spaces:write:remote` writes records into the calling user's own repo in a space hosted elsewhere, through their PDS.
+It declares `spaces:read` and `spaces:write`, both **High tier**. `spaces:read` reads every hosted space's members and records, without checking the space's own read policy, so treat it as instance-wide read access to spaces. In a space hosted elsewhere, it reads records as the calling user. `spaces:write` creates spaces, accepts invites, and makes every mutating call on a space hosted here, always as the calling user with that user's own membership and access level. In a space hosted elsewhere, it writes records into the calling user's own repo, through their PDS.
 
 It imports the fifteen `host_spaces_*` functions and `host_caller_space_list_writers`, `host_caller_space_list_records`, `host_caller_space_create_record`, `host_caller_space_put_record`, and `host_caller_space_delete_record`. The loader refuses a module whose imports need more than it declares.
 

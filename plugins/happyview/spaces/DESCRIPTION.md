@@ -28,4 +28,4 @@ local page = spaces.query({uri = space.uri, limit = 50})
 
 ## Capabilities
 
-`spaces:read`, `spaces:write`, and `spaces:write:remote`, all **High tier**. Read covers `info`, `query`, `members`, `access`, `is_member`, and `records`, wherever the space is hosted. `spaces:write:remote` covers record writes in a space hosted elsewhere. `spaces:write` covers everything else.
+`spaces:read` and `spaces:write`, both **High tier**. Read covers `info`, `query`, `members`, `access`, `is_member`, and `records`. Write covers everything else. Both apply wherever the space is hosted.

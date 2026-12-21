@@ -87,12 +87,11 @@ two copies.
 
 ## Capabilities
 
-`spaces:read`, `spaces:write` and `spaces:write:remote` are all **High
-tier**. `spaces:read` reaches `info`, `query`, `members`, `access`,
-`is_member`, `records`, unfiltered by any hosted space's own read policy.
-`spaces:write:remote` reaches the record writes in a space hosted
-elsewhere. `spaces:write` reaches everything else, including `create`,
-`accept_invite` and every other mutating `get(uri)` method.
+Both `spaces:read` and `spaces:write` are **High tier**, and both apply
+wherever the space is hosted. `spaces:read` reaches `info`, `query`,
+`members`, `access`, `is_member`, `records`, unfiltered by any hosted
+space's own read policy. `spaces:write` reaches everything else,
+including `create`, `accept_invite` and every mutating `get(uri)` method.
 
 Imports the fifteen `host_spaces_*` functions (`info`, `query`, `members`,
 `access`, `create`, `accept_invite`, `write_record`, `put_record`,
