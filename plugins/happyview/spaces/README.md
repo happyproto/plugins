@@ -2,8 +2,8 @@
 
 Library plugin exposing `happyview.spaces`: read and write permissioned
 spaces — records, membership and invites. Every export is a thin
-translator over one SDK host wrapper each; the host owns policy
-enforcement, LtHash state and commit signing.
+translator over SDK host wrappers; the host owns policy enforcement,
+LtHash state and commit signing.
 
 ## Lua
 
@@ -25,7 +25,7 @@ h:is_member("did:plc:abc")                      -- boolean
 
 - `create{spaceType, skey, display_name?, description?, read_policy?, write_policy?, app_access?, config?}` → space
 - `accept_invite{token}` → space
-- `info(uri)` → space, or nil
+- `info(uri)` → space, or nil when this instance doesn't host it
 - `query{uri, collection?, limit?, cursor?}` → `{records, cursor}`
 - `get(uri)` — an object bound to one space, with thirteen immediate methods:
   `write_record{collection, record}`, `put_record{collection, rkey, record, swap_cid?}`,
@@ -41,6 +41,22 @@ unusable URI is `NOT_FOUND` on the first method that needs the space to
 exist, except `access`/`is_member`, which return nil/`false` instead; a
 malformed URI is `BAD_INPUT`. `info` covers the nil-able lookup `get`
 doesn't: check before committing to a space at all.
+
+## Spaces hosted elsewhere
+
+When `info` finds no space here, the record calls act on the space
+wherever it is hosted, as the caller:
+
+- `query` and `records` list the writers from the space's host, then page
+  through each writer's repo in DID order. `collection` is required;
+  `limit` defaults to 50 and stops at 100. The cursor is opaque.
+- `write_record`, `put_record` and `delete_record` write to the caller's
+  own repo through their PDS. They need the caller's OAuth session with a
+  `space:` scope that allows the write. `swap_cid` is `BAD_INPUT` there.
+
+Membership, invites, `update` and `delete` act only on spaces hosted here:
+on a space hosted elsewhere they're `NOT_FOUND`, and `access`/`is_member`
+answer nil/`false`.
 
 `update`'s `display_name`/`description` are patches — omit to leave alone,
 `false`/`nil` to clear, a string to set. The policy fields (`read_policy`,
@@ -59,7 +75,8 @@ two copies.
 ## Errors
 
 - `BAD_INPUT` — a missing/malformed argument or field, naming it; raised
-  before any host call.
+  before any host call, except a `swap_cid` or missing `collection` in a
+  space hosted elsewhere.
 - `NOT_FOUND` — no space exists at this URI, or no record/invite matched.
 - `NOT_AUTHORIZED` — not a member, or lacks the access level needed.
 - `CONFLICT` — `add_member` on an existing member, or a stale `swap_cid`.
@@ -70,16 +87,19 @@ two copies.
 
 ## Capabilities
 
-Both `spaces:read` and `spaces:write` are **High tier**. `spaces:read`
-reaches `info`, `query`, `members`, `access`, `is_member`, `records`,
-unfiltered by any space's own read policy. `spaces:write` reaches
-everything else, including `create`, `accept_invite` and every mutating
-`get(uri)` method.
+`spaces:read`, `spaces:write` and `spaces:write:remote` are all **High
+tier**. `spaces:read` reaches `info`, `query`, `members`, `access`,
+`is_member`, `records`, unfiltered by any hosted space's own read policy.
+`spaces:write:remote` reaches the record writes in a space hosted
+elsewhere. `spaces:write` reaches everything else, including `create`,
+`accept_invite` and every other mutating `get(uri)` method.
 
-Imports exactly the fifteen `host_spaces_*` functions: `info`, `query`,
-`members`, `access`, `create`, `accept_invite`, `write_record`,
-`put_record`, `delete_record`, `add_member`, `set_member`,
-`remove_member`, `update`, `delete`, `create_invite`.
+Imports the fifteen `host_spaces_*` functions (`info`, `query`, `members`,
+`access`, `create`, `accept_invite`, `write_record`, `put_record`,
+`delete_record`, `add_member`, `set_member`, `remove_member`, `update`,
+`delete`, `create_invite`) and five caller imports
+(`host_caller_space_list_writers`, `list_records`, `create_record`,
+`put_record`, `delete_record`).
 
 ## Build
 
