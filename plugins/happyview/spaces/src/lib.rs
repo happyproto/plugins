@@ -1,22 +1,25 @@
 //! `happyview.spaces`: read and write permissioned spaces — records,
-//! membership and invites. A thin translator over fifteen SDK host
-//! wrappers; this crate neither looks up spaces nor enforces access itself.
+//! membership and invites. A thin translator over SDK host wrappers; this
+//! crate enforces no access itself. A space this instance doesn't host has
+//! its records read from its host and written through the caller's PDS.
 
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
 extern crate alloc;
 
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use happyview_plugin_sdk::host;
 use happyview_plugin_sdk::{
-    json, library_plugin, ApiExport, ApiMethod, ApiSurface, CallContext, Map, ObjectCall,
-    PluginError, PluginInfo, RecordRef, SpaceDelete, SpaceInfo, SpaceInviteCreate, SpaceInviteInfo,
-    SpaceMemberAdd, SpaceMemberInfo, SpaceMemberRemove, SpaceRecordDelete, SpaceRecordInfo,
-    SpaceRecordPut, SpaceRecordWrite, SpaceRecordsPage, SpaceUpdate, SpacesAcceptInvite,
-    SpacesAccess, SpacesCreate, SpacesInfo, SpacesMembers, SpacesQuery, Value,
+    json, library_plugin, ApiExport, ApiMethod, ApiSurface, CallContext, CallerSpaceCreateRecord,
+    CallerSpaceDeleteRecord, CallerSpaceListRecords, CallerSpaceListWriters, CallerSpacePutRecord,
+    Map, ObjectCall, PluginError, PluginInfo, RecordRef, SpaceDelete, SpaceInfo, SpaceInviteCreate,
+    SpaceInviteInfo, SpaceMemberAdd, SpaceMemberInfo, SpaceMemberRemove, SpaceRecordDelete,
+    SpaceRecordInfo, SpaceRecordPut, SpaceRecordWrite, SpaceRecordsPage, SpaceUpdate,
+    SpacesAcceptInvite, SpacesAccess, SpacesCreate, SpacesInfo, SpacesMembers, SpacesQuery, Value,
 };
 
 library_plugin! {
@@ -87,7 +90,7 @@ fn surface() -> ApiSurface {
         )
         .export(
             ApiExport::function("info")
-                .describe("A space's fields by URI, or nil")
+                .describe("A space's fields by URI, or nil when this instance doesn't host it")
                 .param("uri", "string", "Space AT URI")
                 .returns(json!("Space?")),
         )
@@ -96,7 +99,7 @@ fn surface() -> ApiSurface {
                 .describe("Page through a space's records")
                 .param_json(json!({"name": "opts", "type": "object", "properties": [
                     {"name": "uri", "type": "string"},
-                    {"name": "collection", "type": "string?"},
+                    {"name": "collection", "type": "string?", "description": "Required for a space hosted elsewhere"},
                     {"name": "limit", "type": "integer?"},
                     {"name": "cursor", "type": "string?"}
                 ]}))
@@ -122,7 +125,7 @@ fn surface() -> ApiSurface {
                             {"name": "collection", "type": "string"},
                             {"name": "rkey", "type": "string"},
                             {"name": "record", "type": "object"},
-                            {"name": "swap_cid", "type": "string?", "description": "Refuse unless this is the record's current CID"}
+                            {"name": "swap_cid", "type": "string?", "description": "Refuse unless this is the record's current CID; only in a space hosted here"}
                         ]}))
                         .returns(json!("RecordRef")),
                 )
@@ -132,7 +135,7 @@ fn surface() -> ApiSurface {
                         .param_json(json!({"name": "opts", "type": "object", "properties": [
                             {"name": "collection", "type": "string"},
                             {"name": "rkey", "type": "string"},
-                            {"name": "swap_cid", "type": "string?", "description": "Refuse unless this is the record's current CID"}
+                            {"name": "swap_cid", "type": "string?", "description": "Refuse unless this is the record's current CID; only in a space hosted here"}
                         ]}))
                         .returns(json!("true")),
                 )
@@ -198,7 +201,7 @@ fn surface() -> ApiSurface {
                     ApiMethod::immediate("records")
                         .describe("Page through the space's records")
                         .param_json(json!({"name": "opts", "type": "object?", "properties": [
-                            {"name": "collection", "type": "string?"},
+                            {"name": "collection", "type": "string?", "description": "Required for a space hosted elsewhere"},
                             {"name": "limit", "type": "integer?"},
                             {"name": "cursor", "type": "string?"}
                         ]}))
@@ -314,18 +317,12 @@ fn query(args: &[Value]) -> Result<Value, PluginError> {
     let collection = optional_str_field(table, "collection");
     let limit = optional_i64_field(table, "limit");
     let cursor = optional_str_field(table, "cursor");
-
-    let result = host::spaces_query(&SpacesQuery {
-        uri,
-        collection,
-        limit,
-        cursor,
-    })?;
-    Ok(records_page_value(result))
+    records_page(uri, collection, limit, cursor)
 }
 
 /// `get(uri)` returns no object of its own — every method re-resolves the
-/// space, so there is nothing here to cache between calls. `get` itself
+/// space, so there is nothing here to cache between calls. Only the record
+/// methods reach a space hosted elsewhere. `get` itself
 /// never fails; an unusable or missing URI only ever surfaces as
 /// `NOT_FOUND` on the first method call against it.
 fn get(call: &ObjectCall) -> Result<Value, PluginError> {
@@ -368,6 +365,16 @@ fn write_record(uri: &str, args: &[Value]) -> Result<Value, PluginError> {
     let collection = required_str_field(table, "collection")?;
     let record = required_object_field(table, "record")?;
 
+    if !hosted_here(uri)? {
+        let answer = host::caller_space_create_record(&CallerSpaceCreateRecord {
+            space: uri.to_string(),
+            collection,
+            rkey: None,
+            record,
+            validate: None,
+        })?;
+        return Ok(foreign_record_ref(&answer));
+    }
     let result = host::spaces_write_record(&SpaceRecordWrite {
         uri: uri.to_string(),
         collection,
@@ -383,6 +390,17 @@ fn put_record(uri: &str, args: &[Value]) -> Result<Value, PluginError> {
     let record = required_object_field(table, "record")?;
     let swap_cid = optional_str_field(table, "swap_cid");
 
+    if !hosted_here(uri)? {
+        refuse_swap_elsewhere(&swap_cid)?;
+        let answer = host::caller_space_put_record(&CallerSpacePutRecord {
+            space: uri.to_string(),
+            collection,
+            rkey,
+            record,
+            validate: None,
+        })?;
+        return Ok(foreign_record_ref(&answer));
+    }
     let result = host::spaces_put_record(&SpaceRecordPut {
         uri: uri.to_string(),
         collection,
@@ -399,6 +417,15 @@ fn delete_record(uri: &str, args: &[Value]) -> Result<Value, PluginError> {
     let rkey = required_str_field(table, "rkey")?;
     let swap_cid = optional_str_field(table, "swap_cid");
 
+    if !hosted_here(uri)? {
+        refuse_swap_elsewhere(&swap_cid)?;
+        host::caller_space_delete_record(&CallerSpaceDeleteRecord {
+            space: uri.to_string(),
+            collection,
+            rkey,
+        })?;
+        return Ok(Value::Bool(true));
+    }
     host::spaces_delete_record(&SpaceRecordDelete {
         uri: uri.to_string(),
         collection,
@@ -528,14 +555,196 @@ fn records(uri: &str, args: &[Value]) -> Result<Value, PluginError> {
     let collection = optional_str_field(&table, "collection");
     let limit = optional_i64_field(&table, "limit");
     let cursor = optional_str_field(&table, "cursor");
+    records_page(uri.to_string(), collection, limit, cursor)
+}
 
-    let result = host::spaces_query(&SpacesQuery {
+fn hosted_here(uri: &str) -> Result<bool, PluginError> {
+    Ok(host::spaces_info(&SpacesInfo {
         uri: uri.to_string(),
-        collection,
-        limit,
-        cursor,
+    })?
+    .is_some())
+}
+
+fn refuse_swap_elsewhere(swap_cid: &Option<String>) -> Result<(), PluginError> {
+    match swap_cid {
+        Some(_) => Err(PluginError::bad_input(
+            "swap_cid is only supported in a space hosted here",
+        )),
+        None => Ok(()),
+    }
+}
+
+fn records_page(
+    uri: String,
+    collection: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+) -> Result<Value, PluginError> {
+    if hosted_here(&uri)? {
+        let result = host::spaces_query(&SpacesQuery {
+            uri,
+            collection,
+            limit,
+            cursor,
+        })?;
+        return Ok(records_page_value(result));
+    }
+    let collection = collection.ok_or_else(|| {
+        PluginError::bad_input("collection is required for a space hosted elsewhere")
     })?;
-    Ok(records_page_value(result))
+    let limit = foreign_limit(limit)?;
+    let writers = foreign_writers(&uri)?;
+    fill_page(
+        &writers,
+        &collection,
+        limit,
+        cursor.as_deref(),
+        |repo, want, inner| {
+            host::caller_space_list_records(&CallerSpaceListRecords {
+                space: uri.clone(),
+                repo: repo.to_string(),
+                collection: collection.clone(),
+                limit: Some(want),
+                cursor: inner,
+            })
+        },
+    )
+}
+
+const DEFAULT_FOREIGN_LIMIT: u32 = 50;
+const MAX_FOREIGN_LIMIT: u32 = 100;
+const WRITERS_PAGE: u32 = 1000;
+
+fn foreign_limit(limit: Option<i64>) -> Result<u32, PluginError> {
+    match limit {
+        None => Ok(DEFAULT_FOREIGN_LIMIT),
+        Some(n) if n < 1 => Err(PluginError::bad_input(format!(
+            "limit must be at least 1, got {n}"
+        ))),
+        Some(n) => Ok(n.min(i64::from(MAX_FOREIGN_LIMIT)) as u32),
+    }
+}
+
+/// The space's current writers, in DID order so a cursor stays valid while
+/// writers come and go.
+fn foreign_writers(uri: &str) -> Result<Vec<String>, PluginError> {
+    let mut live = BTreeMap::new();
+    let mut cursor = None;
+    loop {
+        let page = host::caller_space_list_writers(&CallerSpaceListWriters {
+            space: uri.to_string(),
+            limit: Some(WRITERS_PAGE),
+            cursor: cursor.take(),
+        })?;
+        let entries = page["repos"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        note_writers(&mut live, entries, space_authority(uri));
+        match page["cursor"].as_str() {
+            Some(next) if entries.len() >= WRITERS_PAGE as usize => cursor = Some(next.to_string()),
+            _ => break,
+        }
+    }
+    Ok(live
+        .into_iter()
+        .filter(|(_, alive)| *alive)
+        .map(|(repo, _)| repo)
+        .collect())
+}
+
+/// Reads both the current `#repoWrite`/`#repoRemoved` entries and the older
+/// untyped `listRepos` ones, where a removed repo has no revision. A later
+/// entry for a repo wins.
+fn note_writers(live: &mut BTreeMap<String, bool>, entries: &[Value], authority: Option<&str>) {
+    for entry in entries {
+        let Some(repo) = entry["repo"].as_str().or_else(|| entry["did"].as_str()) else {
+            continue;
+        };
+        if Some(repo) == authority {
+            continue;
+        }
+        let removed = match entry["$type"].as_str() {
+            Some(t) => t.ends_with("#repoRemoved"),
+            None => entry["repoRev"].is_null() && entry["rev"].is_null(),
+        };
+        live.insert(repo.to_string(), !removed);
+    }
+}
+
+fn space_authority(uri: &str) -> Option<&str> {
+    let rest = ["at:space/", "ats://", "at://"]
+        .iter()
+        .find_map(|prefix| uri.strip_prefix(prefix))?;
+    rest.split('/').next().filter(|did| did.starts_with("did:"))
+}
+
+/// Fills one page from the writers' repos in turn. The cursor names the repo
+/// to resume at and, when part of it was read, that repo's own cursor.
+fn fill_page(
+    writers: &[String],
+    collection: &str,
+    limit: u32,
+    cursor: Option<&str>,
+    mut list: impl FnMut(&str, u32, Option<String>) -> Result<Value, PluginError>,
+) -> Result<Value, PluginError> {
+    let (from, mut resume) = match cursor {
+        Some(c) => match c.split_once(' ') {
+            Some((repo, inner)) => (repo, Some(inner.to_string())),
+            None => (c, None),
+        },
+        None => ("", None),
+    };
+    let start = writers.partition_point(|w| w.as_str() < from);
+    let mut records = Vec::new();
+    for (i, repo) in writers.iter().enumerate().skip(start) {
+        let mut inner = if repo == from { resume.take() } else { None };
+        loop {
+            let want = limit - records.len() as u32;
+            let page = list(repo, want, inner.take())?;
+            let entries = page["records"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            records.extend(
+                entries
+                    .iter()
+                    .map(|e| foreign_record_value(repo, collection, e)),
+            );
+            let next = page["cursor"]
+                .as_str()
+                .filter(|_| !entries.is_empty())
+                .map(ToString::to_string);
+            if records.len() as u32 >= limit {
+                let cursor = match next {
+                    Some(c) => Some(format!("{repo} {c}")),
+                    None => writers.get(i + 1).cloned(),
+                };
+                return Ok(json!({"records": records, "cursor": cursor}));
+            }
+            match next {
+                Some(c) => inner = Some(c),
+                None => break,
+            }
+        }
+    }
+    Ok(json!({"records": records, "cursor": Value::Null}))
+}
+
+fn foreign_record_value(repo: &str, collection: &str, entry: &Value) -> Value {
+    let uri = entry["uri"].as_str().unwrap_or_default();
+    json!({
+        "uri": uri,
+        "collection": collection,
+        "rkey": uri.rsplit('/').next().unwrap_or_default(),
+        "record": entry["value"],
+        "cid": entry["cid"],
+        "author_did": repo,
+    })
+}
+
+fn foreign_record_ref(answer: &Value) -> Value {
+    json!({"uri": answer["uri"], "cid": answer["cid"]})
 }
 
 fn space_value(space: SpaceInfo) -> Value {
@@ -1054,6 +1263,185 @@ mod tests {
         let err = member_add_spec("at://did:plc:xyz/space/t/s", &args).unwrap_err();
         assert_eq!(err.code, "BAD_INPUT");
         assert!(err.message.contains("did"));
+    }
+
+    fn writer_page(entries: Value) -> BTreeMap<String, bool> {
+        let mut live = BTreeMap::new();
+        note_writers(
+            &mut live,
+            entries.as_array().unwrap(),
+            Some("did:plc:authority"),
+        );
+        live
+    }
+
+    #[test]
+    fn note_writers_reads_current_and_older_entries() {
+        let live = writer_page(json!([
+            {"$type": "com.atproto.space.defs#repoWrite", "repo": "did:plc:b", "repoRev": "3b"},
+            {"$type": "com.atproto.space.defs#repoRemoved", "repo": "did:plc:c"},
+            {"did": "did:plc:a", "rev": "3a"},
+            {"did": "did:plc:d"},
+        ]));
+        assert_eq!(live.get("did:plc:a"), Some(&true));
+        assert_eq!(live.get("did:plc:b"), Some(&true));
+        assert_eq!(live.get("did:plc:c"), Some(&false));
+        assert_eq!(live.get("did:plc:d"), Some(&false));
+    }
+
+    #[test]
+    fn note_writers_skips_the_authority_and_keeps_the_latest_entry() {
+        let live = writer_page(json!([
+            {"repo": "did:plc:authority", "repoRev": "3a"},
+            {"$type": "com.atproto.space.defs#repoRemoved", "repo": "did:plc:a"},
+            {"$type": "com.atproto.space.defs#repoWrite", "repo": "did:plc:a", "repoRev": "3c"},
+        ]));
+        assert!(!live.contains_key("did:plc:authority"));
+        assert_eq!(live.get("did:plc:a"), Some(&true));
+    }
+
+    #[test]
+    fn space_authority_reads_every_uri_form() {
+        for uri in [
+            "at:space/did:plc:x/app.example.thing/s1",
+            "ats://did:plc:x/app.example.thing/s1",
+            "at://did:plc:x/space/app.example.thing/s1",
+        ] {
+            assert_eq!(space_authority(uri), Some("did:plc:x"), "{uri}");
+        }
+        assert_eq!(space_authority("https://example.com/x"), None);
+    }
+
+    #[test]
+    fn foreign_limit_defaults_caps_and_refuses() {
+        assert_eq!(foreign_limit(None).unwrap(), 50);
+        assert_eq!(foreign_limit(Some(7)).unwrap(), 7);
+        assert_eq!(foreign_limit(Some(5000)).unwrap(), 100);
+        assert_eq!(foreign_limit(Some(0)).unwrap_err().code, "BAD_INPUT");
+    }
+
+    #[test]
+    fn a_swap_cid_is_refused_in_a_space_hosted_elsewhere() {
+        assert!(refuse_swap_elsewhere(&None).is_ok());
+        let err = refuse_swap_elsewhere(&Some("bafy".to_string())).unwrap_err();
+        assert_eq!(err.code, "BAD_INPUT");
+    }
+
+    /// Each repo holds `count` records, served `page` at a time with the
+    /// index of the next one as the cursor.
+    fn fake_repos<'a>(
+        repos: &'a [(&'a str, usize)],
+        page: usize,
+    ) -> impl FnMut(&str, u32, Option<String>) -> Result<Value, PluginError> + 'a {
+        move |repo, want, cursor| {
+            let count = repos.iter().find(|(r, _)| *r == repo).unwrap().1;
+            let from: usize = cursor.map_or(0, |c| c.parse().unwrap());
+            let to = count.min(from + page.min(want as usize));
+            let records: Vec<Value> = (from..to)
+                .map(|i| json!({"uri": format!("at:space/did:plc:x/t/s/{repo}/app.example.thing/{i}"), "cid": "bafy", "value": {"i": i}}))
+                .collect();
+            let cursor = (to > from).then(|| to.to_string());
+            Ok(json!({"records": records, "cursor": cursor}))
+        }
+    }
+
+    fn keys(page: &Value) -> Vec<String> {
+        page["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} {}",
+                    r["author_did"].as_str().unwrap(),
+                    r["rkey"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fill_page_spans_writers_and_resumes_mid_repo() {
+        let repos = [("did:plc:a", 3), ("did:plc:b", 4)];
+        let writers = vec!["did:plc:a".to_string(), "did:plc:b".to_string()];
+
+        let first = fill_page(
+            &writers,
+            "app.example.thing",
+            5,
+            None,
+            fake_repos(&repos, 2),
+        )
+        .unwrap();
+        assert_eq!(
+            keys(&first),
+            [
+                "did:plc:a 0",
+                "did:plc:a 1",
+                "did:plc:a 2",
+                "did:plc:b 0",
+                "did:plc:b 1"
+            ]
+        );
+        assert_eq!(first["cursor"], "did:plc:b 2");
+        assert_eq!(first["records"][0]["collection"], "app.example.thing");
+        assert_eq!(first["records"][0]["record"], json!({"i": 0}));
+
+        let second = fill_page(
+            &writers,
+            "app.example.thing",
+            5,
+            first["cursor"].as_str(),
+            fake_repos(&repos, 2),
+        )
+        .unwrap();
+        assert_eq!(keys(&second), ["did:plc:b 2", "did:plc:b 3"]);
+        assert!(second["cursor"].is_null());
+    }
+
+    #[test]
+    fn fill_page_ends_a_full_page_at_a_repo_boundary_with_the_next_repo() {
+        let repos = [("did:plc:a", 2), ("did:plc:b", 1)];
+        let writers = vec!["did:plc:a".to_string(), "did:plc:b".to_string()];
+        let page = fill_page(
+            &writers,
+            "app.example.thing",
+            2,
+            None,
+            |repo, want, cursor| {
+                let mut answer = fake_repos(&repos, 10)(repo, want, cursor)?;
+                answer["cursor"] = Value::Null;
+                Ok(answer)
+            },
+        )
+        .unwrap();
+        assert_eq!(keys(&page), ["did:plc:a 0", "did:plc:a 1"]);
+        assert_eq!(page["cursor"], "did:plc:b");
+    }
+
+    #[test]
+    fn fill_page_resumes_after_a_writer_that_left() {
+        let repos = [("did:plc:a", 1), ("did:plc:c", 1)];
+        let writers = vec!["did:plc:a".to_string(), "did:plc:c".to_string()];
+        let page = fill_page(
+            &writers,
+            "app.example.thing",
+            5,
+            Some("did:plc:b 7"),
+            fake_repos(&repos, 10),
+        )
+        .unwrap();
+        assert_eq!(keys(&page), ["did:plc:c 0"]);
+    }
+
+    #[test]
+    fn foreign_record_ref_keeps_uri_and_cid() {
+        let answer =
+            json!({"uri": "at:space/did:plc:x/t/s/did:plc:a/c/1", "cid": "bafy", "commit": {}});
+        assert_eq!(
+            foreign_record_ref(&answer),
+            json!({"uri": "at:space/did:plc:x/t/s/did:plc:a/c/1", "cid": "bafy"})
+        );
     }
 }
 
