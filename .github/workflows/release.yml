@@ -259,6 +259,7 @@ jobs:
             linked-repos,
             jobs,
             spaces,
+            groups,
             lua,
             javascript,
             typescript,

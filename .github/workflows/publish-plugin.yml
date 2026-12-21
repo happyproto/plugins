@@ -26,6 +26,7 @@ on:
           - backlinks
           - blobs
           - db
+          - groups
           - http
           - javascript
           - jobs
