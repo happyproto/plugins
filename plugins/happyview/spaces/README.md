@@ -84,7 +84,8 @@ two copies.
   refuses the caller, for example without a `space:` scope that allows the
   write.
 - `NO_SESSION` — a call on a space hosted elsewhere ran in a script context
-  with no calling user's session.
+  with no calling user's session, or a write ran under a read-only session,
+  such as a query's.
 - `CONFLICT` — `add_member` on an existing member, or a stale `swap_cid`.
 - `PDS_ERROR` — a PDS or space host refused the request with an error
   HappyView doesn't map, or answered with something it couldn't use, such
