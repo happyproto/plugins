@@ -623,6 +623,7 @@ fn records_page(
 const DEFAULT_FOREIGN_LIMIT: u32 = 50;
 const MAX_FOREIGN_LIMIT: u32 = 100;
 const WRITERS_PAGE: u32 = 1000;
+const MAX_WRITER_PAGES: usize = 1000;
 
 fn foreign_limit(limit: Option<i64>) -> Result<u32, PluginError> {
     match limit {
@@ -638,28 +639,46 @@ fn foreign_limit(limit: Option<i64>) -> Result<u32, PluginError> {
 /// writers come and go.
 fn foreign_writers(uri: &str) -> Result<Vec<String>, PluginError> {
     let mut live = BTreeMap::new();
-    let mut cursor = None;
-    loop {
-        let page = host::caller_space_list_writers(&CallerSpaceListWriters {
+    page_writers(&mut live, space_authority(uri), |cursor| {
+        host::caller_space_list_writers(&CallerSpaceListWriters {
             space: uri.to_string(),
             limit: Some(WRITERS_PAGE),
-            cursor: cursor.take(),
-        })?;
-        let entries = page["repos"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        note_writers(&mut live, entries, space_authority(uri));
-        match page["cursor"].as_str() {
-            Some(next) if entries.len() >= WRITERS_PAGE as usize => cursor = Some(next.to_string()),
-            _ => break,
-        }
-    }
+            cursor,
+        })
+    })?;
     Ok(live
         .into_iter()
         .filter(|(_, alive)| *alive)
         .map(|(repo, _)| repo)
         .collect())
+}
+
+/// Pages through the writer set while the host hands back a new cursor with
+/// a non-empty page, whatever size it caps a page at.
+fn page_writers(
+    live: &mut BTreeMap<String, bool>,
+    authority: Option<&str>,
+    mut list: impl FnMut(Option<String>) -> Result<Value, PluginError>,
+) -> Result<(), PluginError> {
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_WRITER_PAGES {
+        let page = list(cursor.clone())?;
+        let entries = page["repos"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        note_writers(live, entries, authority);
+        match page["cursor"].as_str() {
+            Some(next) if !entries.is_empty() && cursor.as_deref() != Some(next) => {
+                cursor = Some(next.to_string())
+            }
+            _ => return Ok(()),
+        }
+    }
+    Err(PluginError::new(
+        "PDS_ERROR",
+        format!("the space's host listed more than {MAX_WRITER_PAGES} pages of writers"),
+    ))
 }
 
 /// Reads both the current `#repoWrite`/`#repoRemoved` entries and the older
@@ -1307,6 +1326,49 @@ mod tests {
         ]));
         assert!(!live.contains_key("did:plc:authority"));
         assert_eq!(live.get("did:plc:a"), Some(&true));
+    }
+
+    fn writer_entries(from: usize, to: usize) -> Vec<Value> {
+        (from..to)
+            .map(|i| json!({"repo": format!("did:plc:w{i:02}"), "repoRev": "3a"}))
+            .collect()
+    }
+
+    #[test]
+    fn page_writers_follows_a_host_with_small_pages() {
+        let mut live = BTreeMap::new();
+        page_writers(&mut live, None, |cursor| {
+            let from: usize = cursor.map_or(0, |c| c.parse().unwrap());
+            let to = 5.min(from + 2);
+            Ok(json!({"repos": writer_entries(from, to), "cursor": to.to_string()}))
+        })
+        .unwrap();
+        assert_eq!(live.len(), 5);
+    }
+
+    #[test]
+    fn page_writers_stops_on_a_repeated_cursor() {
+        let mut live = BTreeMap::new();
+        let mut calls = 0;
+        page_writers(&mut live, None, |_| {
+            calls += 1;
+            Ok(json!({"repos": writer_entries(0, 2), "cursor": "same"}))
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(live.len(), 2);
+    }
+
+    #[test]
+    fn page_writers_gives_up_on_an_endless_writer_set() {
+        let mut live = BTreeMap::new();
+        let mut n = 0;
+        let err = page_writers(&mut live, None, |_| {
+            n += 1;
+            Ok(json!({"repos": writer_entries(n, n + 1), "cursor": n.to_string()}))
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "PDS_ERROR");
     }
 
     #[test]
