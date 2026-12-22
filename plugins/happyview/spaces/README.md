@@ -48,7 +48,8 @@ When `info` finds no space here, or spaces are off on this instance, the
 record calls act on the space wherever it is hosted, as the caller:
 
 - `query` and `records` list the writers from the space's host, then page
-  through each writer's repo in DID order. `collection` is required;
+  through each writer's repo in DID order. The space's authority counts as
+  a writer even when its host doesn't list it. `collection` is required;
   `limit` defaults to 50 and stops at 100. The cursor is opaque.
 - `write_record`, `put_record` and `delete_record` write to the caller's
   own repo through their PDS. They need the caller's OAuth session with a
