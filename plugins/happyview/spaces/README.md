@@ -79,9 +79,20 @@ two copies.
   before any host call, except a `swap_cid` or missing `collection` in a
   space hosted elsewhere.
 - `NOT_FOUND` — no space exists at this URI, or no record/invite matched.
-- `NOT_AUTHORIZED` — not a member, or lacks the access level needed.
+- `NOT_AUTHORIZED` — not a member, or lacks the access level needed. In a
+  space hosted elsewhere, also when the space's host or the caller's PDS
+  refuses the caller, for example without a `space:` scope that allows the
+  write.
+- `NO_SESSION` — a call on a space hosted elsewhere ran in a script context
+  with no calling user's session.
 - `CONFLICT` — `add_member` on an existing member, or a stale `swap_cid`.
-- `PDS_ERROR` — a migrated space's PDS rejected the request.
+- `PDS_ERROR` — a PDS or space host refused the request with an error
+  HappyView doesn't map, or answered with something it couldn't use, such
+  as an answer too large to read. That covers a migrated space's PDS, the
+  caller's PDS, and the host of a space hosted elsewhere.
+- `ACCOUNT_MOVED` — the caller's account moved to another PDS since their
+  session began, so a write to a space hosted elsewhere can't go through
+  it.
 - `FORBIDDEN` — the plugin lacks the capability the call needs.
 - `SPACES_DISABLED` — the spaces feature isn't enabled on this instance.
   The record calls on a space hosted elsewhere don't need it.
