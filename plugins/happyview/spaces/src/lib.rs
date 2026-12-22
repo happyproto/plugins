@@ -725,11 +725,18 @@ fn fill_page(
     };
     let start = writers.partition_point(|w| w.as_str() < from);
     let mut records = Vec::new();
+    let mut cap = limit;
     for (i, repo) in writers.iter().enumerate().skip(start) {
         let mut inner = if repo == from { resume.take() } else { None };
         loop {
-            let want = limit - records.len() as u32;
-            let page = list(repo, want, inner.take())?;
+            let page = loop {
+                let want = cap.min(limit - records.len() as u32);
+                match list(repo, want, inner.clone()) {
+                    Err(e) if want > 1 && too_large(&e) => cap = want / 2,
+                    answer => break answer?,
+                }
+            };
+            inner = None;
             let entries = page["records"]
                 .as_array()
                 .map(Vec::as_slice)
@@ -757,6 +764,12 @@ fn fill_page(
         }
     }
     Ok(json!({"records": records, "cursor": Value::Null}))
+}
+
+/// Whether a host's answer was refused for its size, so fewer records at a
+/// time might fit.
+fn too_large(e: &PluginError) -> bool {
+    e.code == "PDS_ERROR" && e.message.contains("answered with more than")
 }
 
 fn foreign_record_value(repo: &str, collection: &str, entry: &Value) -> Value {
@@ -1512,6 +1525,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(keys(&page), ["did:plc:c 0"]);
+    }
+
+    fn oversized() -> PluginError {
+        PluginError::new(
+            "PDS_ERROR",
+            "com.atproto.space.listRecords answered with more than 2097152 bytes",
+        )
+    }
+
+    #[test]
+    fn fill_page_asks_for_fewer_records_when_an_answer_is_too_large() {
+        let repos = [("did:plc:a", 7)];
+        let writers = vec!["did:plc:a".to_string()];
+        let mut wants = Vec::new();
+        let mut serve = fake_repos(&repos, 10);
+        let page = fill_page(
+            &writers,
+            "app.example.thing",
+            10,
+            None,
+            |repo, want, cursor| {
+                wants.push(want);
+                if want > 2 {
+                    return Err(oversized());
+                }
+                serve(repo, want, cursor)
+            },
+        )
+        .unwrap();
+        assert_eq!(keys(&page).len(), 7);
+        assert!(page["cursor"].is_null());
+        assert_eq!(wants, [10, 5, 2, 2, 2, 2, 2]);
+    }
+
+    #[test]
+    fn fill_page_gives_up_when_one_record_is_too_large() {
+        let writers = vec!["did:plc:a".to_string()];
+        let err = fill_page(&writers, "app.example.thing", 4, None, |_, _, _| {
+            Err(oversized())
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "PDS_ERROR");
     }
 
     #[test]
