@@ -2,7 +2,7 @@ Gives scripts the same access to permissioned spaces that HappyView's HTTP handl
 
 A script can also read and write records in a space hosted somewhere else, as the user running it.
 
-Spaces are experimental in HappyView, behind the `feature.spaces_enabled` setting.
+Spaces hosted on this instance are experimental in HappyView, behind the `feature.spaces_enabled` setting. The record calls on spaces hosted elsewhere don't need it.
 
 ## Usage
 

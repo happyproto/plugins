@@ -559,10 +559,19 @@ fn records(uri: &str, args: &[Value]) -> Result<Value, PluginError> {
 }
 
 fn hosted_here(uri: &str) -> Result<bool, PluginError> {
-    Ok(host::spaces_info(&SpacesInfo {
+    hosted(host::spaces_info(&SpacesInfo {
         uri: uri.to_string(),
-    })?
-    .is_some())
+    }))
+}
+
+/// An instance with spaces off hosts none, but can still reach spaces
+/// hosted elsewhere.
+fn hosted(found: Result<Option<SpaceInfo>, PluginError>) -> Result<bool, PluginError> {
+    match found {
+        Ok(space) => Ok(space.is_some()),
+        Err(e) if e.code == "SPACES_DISABLED" => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 fn refuse_swap_elsewhere(swap_cid: &Option<String>) -> Result<(), PluginError> {
@@ -1318,6 +1327,15 @@ mod tests {
         assert_eq!(foreign_limit(Some(7)).unwrap(), 7);
         assert_eq!(foreign_limit(Some(5000)).unwrap(), 100);
         assert_eq!(foreign_limit(Some(0)).unwrap_err().code, "BAD_INPUT");
+    }
+
+    #[test]
+    fn with_spaces_off_no_space_is_hosted_here() {
+        assert!(!hosted(Ok(None)).unwrap());
+        let off = PluginError::new("SPACES_DISABLED", "spaces are not enabled");
+        assert!(!hosted(Err(off)).unwrap());
+        let failed = PluginError::host("database unavailable");
+        assert_eq!(hosted(Err(failed)).unwrap_err().code, "HOST_ERROR");
     }
 
     #[test]
