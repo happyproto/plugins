@@ -44,8 +44,8 @@ doesn't: check before committing to a space at all.
 
 ## Spaces hosted elsewhere
 
-When `info` finds no space here, the record calls act on the space
-wherever it is hosted, as the caller:
+When `info` finds no space here, or spaces are off on this instance, the
+record calls act on the space wherever it is hosted, as the caller:
 
 - `query` and `records` list the writers from the space's host, then page
   through each writer's repo in DID order. `collection` is required;
@@ -83,6 +83,7 @@ two copies.
 - `PDS_ERROR` — a migrated space's PDS rejected the request.
 - `FORBIDDEN` — the plugin lacks the capability the call needs.
 - `SPACES_DISABLED` — the spaces feature isn't enabled on this instance.
+  The record calls on a space hosted elsewhere don't need it.
 - `HOST_ERROR` — a database or transport failure inside the host.
 
 ## Capabilities

@@ -19,7 +19,7 @@ Pick one:
    ```
 3. **Filesystem.** Put `manifest.json` and `happyview-spaces.wasm` in a directory under `./plugins/`.
 
-There are no secrets to configure, but spaces are experimental and off by default. Turn on the `feature.spaces_enabled` instance setting (dashboard **Settings**, or the admin API). Until you do, every call fails with `SPACES_DISABLED`.
+There are no secrets to configure. The record calls on a space hosted somewhere else work as installed. Spaces hosted on this instance are experimental and off by default: turn on the `feature.spaces_enabled` instance setting (dashboard **Settings**, or the admin API) to use them. Until you do, every call on them fails with `SPACES_DISABLED`.
 
 ## Check it worked
 
