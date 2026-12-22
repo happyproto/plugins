@@ -636,7 +636,8 @@ fn foreign_limit(limit: Option<i64>) -> Result<u32, PluginError> {
 }
 
 /// The space's current writers, in DID order so a cursor stays valid while
-/// writers come and go.
+/// writers come and go. The authority is always one: it may write to any of
+/// its spaces, and its own writes never reach its writer set.
 fn foreign_writers(uri: &str) -> Result<Vec<String>, PluginError> {
     let mut live = BTreeMap::new();
     page_writers(&mut live, space_authority(uri), |cursor| {
@@ -660,6 +661,9 @@ fn page_writers(
     authority: Option<&str>,
     mut list: impl FnMut(Option<String>) -> Result<Value, PluginError>,
 ) -> Result<(), PluginError> {
+    if let Some(authority) = authority {
+        live.insert(authority.to_string(), true);
+    }
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_WRITER_PAGES {
         let page = list(cursor.clone())?;
@@ -683,19 +687,17 @@ fn page_writers(
 
 /// Reads both the current `#repoWrite`/`#repoRemoved` entries and the older
 /// untyped `listRepos` ones, where a removed repo has no revision. A later
-/// entry for a repo wins.
+/// entry for a repo wins, and the authority is never removed.
 fn note_writers(live: &mut BTreeMap<String, bool>, entries: &[Value], authority: Option<&str>) {
     for entry in entries {
         let Some(repo) = entry["repo"].as_str().or_else(|| entry["did"].as_str()) else {
             continue;
         };
-        if Some(repo) == authority {
-            continue;
-        }
-        let removed = match entry["$type"].as_str() {
-            Some(t) => t.ends_with("#repoRemoved"),
-            None => entry["repoRev"].is_null() && entry["rev"].is_null(),
-        };
+        let removed = Some(repo) != authority
+            && match entry["$type"].as_str() {
+                Some(t) => t.ends_with("#repoRemoved"),
+                None => entry["repoRev"].is_null() && entry["rev"].is_null(),
+            };
         live.insert(repo.to_string(), !removed);
     }
 }
@@ -708,7 +710,8 @@ fn space_authority(uri: &str) -> Option<&str> {
 }
 
 /// Fills one page from the writers' repos in turn. The cursor names the repo
-/// to resume at and, when part of it was read, that repo's own cursor.
+/// to resume at and, when part of it was read, that repo's own cursor. A
+/// writer whose repo isn't found holds nothing in the space.
 fn fill_page(
     writers: &[String],
     collection: &str,
@@ -733,6 +736,7 @@ fn fill_page(
                 let want = cap.min(limit - records.len() as u32);
                 match list(repo, want, inner.clone()) {
                     Err(e) if want > 1 && too_large(&e) => cap = want / 2,
+                    Err(e) if e.code == "NOT_FOUND" => break Value::Null,
                     answer => break answer?,
                 }
             };
@@ -1331,14 +1335,25 @@ mod tests {
     }
 
     #[test]
-    fn note_writers_skips_the_authority_and_keeps_the_latest_entry() {
+    fn note_writers_keeps_the_authority_and_the_latest_entry() {
         let live = writer_page(json!([
-            {"repo": "did:plc:authority", "repoRev": "3a"},
+            {"$type": "com.atproto.space.defs#repoRemoved", "repo": "did:plc:authority"},
             {"$type": "com.atproto.space.defs#repoRemoved", "repo": "did:plc:a"},
             {"$type": "com.atproto.space.defs#repoWrite", "repo": "did:plc:a", "repoRev": "3c"},
         ]));
-        assert!(!live.contains_key("did:plc:authority"));
+        assert_eq!(live.get("did:plc:authority"), Some(&true));
         assert_eq!(live.get("did:plc:a"), Some(&true));
+    }
+
+    #[test]
+    fn page_writers_counts_an_unlisted_authority() {
+        let mut live = BTreeMap::new();
+        page_writers(&mut live, Some("did:plc:authority"), |_| {
+            Ok(json!({"repos": writer_entries(0, 1), "cursor": null}))
+        })
+        .unwrap();
+        assert_eq!(live.get("did:plc:authority"), Some(&true));
+        assert_eq!(live.get("did:plc:w00"), Some(&true));
     }
 
     fn writer_entries(from: usize, to: usize) -> Vec<Value> {
@@ -1525,6 +1540,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(keys(&page), ["did:plc:c 0"]);
+    }
+
+    #[test]
+    fn fill_page_skips_a_writer_with_no_repo_in_the_space() {
+        let repos = [("did:plc:b", 1)];
+        let writers = vec!["did:plc:a".to_string(), "did:plc:b".to_string()];
+        let mut serve = fake_repos(&repos, 10);
+        let page = fill_page(
+            &writers,
+            "app.example.thing",
+            5,
+            None,
+            |repo, want, cursor| match repo {
+                "did:plc:a" => Err(PluginError::new("NOT_FOUND", "RepoNotFound")),
+                _ => serve(repo, want, cursor),
+            },
+        )
+        .unwrap();
+        assert_eq!(keys(&page), ["did:plc:b 0"]);
     }
 
     fn oversized() -> PluginError {
