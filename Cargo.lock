@@ -517,7 +517,7 @@ dependencies = [
 [[package]]
 name = "happyview-nsid"
 version = "0.1.0"
-source = "git+https://github.com/gamesgamesgamesgamesgames/happyview?branch=beta#7e178241742f717ccd9ea7a10d9cdb479f30edac"
+source = "git+https://github.com/gamesgamesgamesgamesgames/happyview?branch=beta#d6c8e75000ba9c38e58b72e483370ea81e559843"
 dependencies = [
  "regex-lite",
  "thiserror",
@@ -526,7 +526,7 @@ dependencies = [
 [[package]]
 name = "happyview-plugin-sdk"
 version = "0.5.0"
-source = "git+https://github.com/gamesgamesgamesgamesgames/happyview?branch=beta#7e178241742f717ccd9ea7a10d9cdb479f30edac"
+source = "git+https://github.com/gamesgamesgamesgamesgames/happyview?branch=beta#d6c8e75000ba9c38e58b72e483370ea81e559843"
 dependencies = [
  "base64",
  "dlmalloc",
@@ -559,7 +559,7 @@ dependencies = [
 [[package]]
 name = "happyview-scopes"
 version = "0.1.0"
-source = "git+https://github.com/gamesgamesgamesgamesgames/happyview?branch=beta#7e178241742f717ccd9ea7a10d9cdb479f30edac"
+source = "git+https://github.com/gamesgamesgamesgamesgames/happyview?branch=beta#d6c8e75000ba9c38e58b72e483370ea81e559843"
 dependencies = [
  "happyview-nsid",
  "urlencoding",
