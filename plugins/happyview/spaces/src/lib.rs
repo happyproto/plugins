@@ -711,7 +711,7 @@ fn space_authority(uri: &str) -> Option<&str> {
 
 /// Fills one page from the writers' repos in turn. The cursor names the repo
 /// to resume at and, when part of it was read, that repo's own cursor. A
-/// writer whose repo isn't found holds nothing in the space.
+/// writer whose host has no repo for it holds nothing in the space.
 fn fill_page(
     writers: &[String],
     collection: &str,
@@ -736,7 +736,7 @@ fn fill_page(
                 let want = cap.min(limit - records.len() as u32);
                 match list(repo, want, inner.clone()) {
                     Err(e) if want > 1 && too_large(&e) => cap = want / 2,
-                    Err(e) if e.code == "NOT_FOUND" => break Value::Null,
+                    Err(e) if no_repo(&e) => break Value::Null,
                     answer => break answer?,
                 }
             };
@@ -772,6 +772,16 @@ fn fill_page(
 
 /// Whether a host's answer was refused for its size, so fewer records at a
 /// time might fit.
+/// Whether a writer's host answered that it has no such repo, record or
+/// space, as opposed to the writer's host not being found at all.
+fn no_repo(e: &PluginError) -> bool {
+    e.code == "NOT_FOUND"
+        && !e.message.starts_with("can't resolve")
+        && (["RepoNotFound", "RecordNotFound", "SpaceNotFound", ": 404 "]
+            .iter()
+            .any(|refusal| e.message.contains(refusal)))
+}
+
 fn too_large(e: &PluginError) -> bool {
     e.code == "PDS_ERROR" && e.message.contains("answered with more than")
 }
@@ -1553,12 +1563,44 @@ mod tests {
             5,
             None,
             |repo, want, cursor| match repo {
-                "did:plc:a" => Err(PluginError::new("NOT_FOUND", "RepoNotFound")),
+                "did:plc:a" => Err(PluginError::new(
+                    "NOT_FOUND",
+                    r#"com.atproto.space.listRecords: 400 Bad Request {"error":"RepoNotFound"}"#,
+                )),
                 _ => serve(repo, want, cursor),
             },
         )
         .unwrap();
         assert_eq!(keys(&page), ["did:plc:b 0"]);
+    }
+
+    #[test]
+    fn no_repo_is_only_the_writer_hosts_refusal() {
+        let refused = |message: &str| no_repo(&PluginError::new("NOT_FOUND", message));
+        assert!(refused(
+            "com.atproto.space.listRecords: 404 Not Found {\"error\":\"NotFound\"}"
+        ));
+        assert!(refused(
+            r#"com.atproto.space.listRecords: 400 Bad Request {"error":"SpaceNotFound"}"#
+        ));
+        assert!(!refused("can't resolve did:plc:a's PDS: request timed out"));
+        assert!(!refused(
+            "can't resolve did:web:a.example's PDS: HTTP status: 404 "
+        ));
+        assert!(!no_repo(&PluginError::new("PDS_ERROR", "RepoNotFound")));
+    }
+
+    #[test]
+    fn fill_page_fails_when_a_writers_host_cant_be_resolved() {
+        let writers = vec!["did:plc:a".to_string()];
+        let err = fill_page(&writers, "app.example.thing", 5, None, |_, _, _| {
+            Err(PluginError::new(
+                "NOT_FOUND",
+                "can't resolve did:plc:a's PDS: request timed out",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND");
     }
 
     fn oversized() -> PluginError {
