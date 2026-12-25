@@ -128,7 +128,8 @@ impl<'a, N: Network> Groups<'a, N> {
 
     /// The groups `member` is in, from the `members` spaces their PDS lists.
     /// A group whose membership record for them is gone, or that no longer
-    /// lets them read it, is left out.
+    /// lets them read it, is left out. One whose host fails is marked
+    /// `unreachable`.
     pub fn list_groups(&self, member: &Did) -> Result<Vec<Value>, PluginError> {
         let mut groups = BTreeSet::new();
         let mut cursor: Option<String> = None;
@@ -152,14 +153,22 @@ impl<'a, N: Network> Groups<'a, N> {
 
         let mut cards = Vec::new();
         for group in groups {
+            let unreachable = json!({"did": group.as_str(), "unreachable": true});
             match self.standing(&group, member) {
                 Ok(standing) if standing.is_member() => {}
                 Ok(_) => continue,
                 Err(e) if gone(&e) => continue,
-                Err(e) => return Err(e),
+                Err(_) => {
+                    cards.push(unreachable);
+                    continue;
+                }
             }
-            let card = self.card(&group)?;
-            cards.push(card.unwrap_or_else(|| json!({"did": group.as_str()})));
+            cards.push(match self.card(&group) {
+                Ok(Some(card)) => card,
+                Ok(None) => json!({"did": group.as_str()}),
+                Err(e) if gone(&e) => json!({"did": group.as_str()}),
+                Err(_) => unreachable,
+            });
         }
         Ok(cards)
     }

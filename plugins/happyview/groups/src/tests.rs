@@ -309,14 +309,17 @@ fn list_groups_keeps_the_groups_whose_membership_stands() {
 }
 
 #[test]
-fn list_groups_stops_on_an_error_that_isnt_a_lost_membership() {
+fn list_groups_marks_a_group_whose_host_fails_and_lists_the_rest() {
     let mut fake = a_group();
-    fake.refused.insert(GROUP.into(), "PDS_ERROR");
-    fake.pages = vec![json!({"spaces": [{"space": nsid::space_uri(GROUP, nsid::MEMBERS_SPACE)}]})];
-    assert_eq!(
-        call(&fake, "list_groups", json!([])).unwrap_err().code,
-        "PDS_ERROR"
-    );
+    fake.refused.insert(OTHER_GROUP.into(), "PDS_ERROR");
+    fake.pages = vec![json!({"spaces": [
+        {"space": nsid::space_uri(OTHER_GROUP, nsid::MEMBERS_SPACE)},
+        {"space": nsid::space_uri(GROUP, nsid::MEMBERS_SPACE)},
+    ]})];
+    let listed = call(&fake, "list_groups", json!([])).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 2, "{listed}");
+    assert_eq!(listed[0]["display_name"], "The Group");
+    assert_eq!(listed[1], json!({"did": OTHER_GROUP, "unreachable": true}));
 }
 
 #[test]

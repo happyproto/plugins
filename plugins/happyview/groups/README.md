@@ -26,7 +26,7 @@ groups.leave("mygroup.example")
 
 - `resolve(group)` → `{did, handle?, host?}`. `host` is the group's `#atproto_pds` endpoint.
 - `group(group)` → `{did, display_name?, description?, avatar?, website?, join_policy?}`, or nil when the group's `meta` space has neither `about` nor `config`.
-- `list_groups(did?)` → cards. It lists the `org.atgrp.members` spaces on the caller's own PDS, so `did` can only be the caller. A group that has no `membership` record for the caller, or no longer lets them read its `members` space, is left out.
+- `list_groups(did?)` → cards. It lists the `org.atgrp.members` spaces on the caller's own PDS, so `did` can only be the caller. A group that has no `membership` record for the caller, or no longer lets them read its `members` space, is left out. A group whose host fails is listed as `{did, unreachable = true}`, and the rest still list. A group whose card can't be read is listed as `{did}`.
 - `is_member(group, did)` → boolean. True when the group has a `membership` record for `did`. A `confirmation` alone doesn't count. The group's own DID is always a member.
 - `roles(group, did)` → the role keys in `did`'s membership.
 - `can(group, did, permission)` → boolean. True when the `permissions` of `did`'s roles, taken together, cover `permission`. The group's own DID can do anything. Per-space `read` and `write` grants live in each space's policy, not here.
