@@ -34,6 +34,8 @@ Each plugin releases independently via semantic-release, configured in its own `
 
 A release tags `<plugin id>-v<version>`, stamps that version into `manifest.json`, and attaches the built `.wasm` beside the stamped manifest. Those two files are what an instance installs.
 
+Each plugin's `hpy.toml` names the oldest HappyView it runs on, as `"env:happyview"` under `[release.requires]`, and the registry publishes it with every version. HappyView and the HappyProto dashboard refuse a version whose requirement the instance doesn't meet. When a plugin starts calling a host function or capability from a newer HappyView, raise its requirement in the same change.
+
 A plugin's release counts the commits that touch its own directory, through `semantic-release-monorepo`. The exception is a plugin built on a crate beside it: the JavaScript and TypeScript interpreters' modules are mostly the `quickjs/` engine, so each one's `.releaserc.json` extends `release/package-paths.mjs` instead and lists its own directory and the engine's, and a fix in the engine releases both. `node --test release/*.test.mjs` tests that filter.
 
 ## HappyView auth plugins
