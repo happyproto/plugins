@@ -5,6 +5,7 @@ use alloc::string::String;
 
 pub const MEMBERS_SPACE: &str = "org.atgrp.members";
 pub const META_SPACE: &str = "org.atgrp.meta";
+pub const INBOX_SPACE: &str = "org.atgrp.inbox";
 pub const SELF_KEY: &str = "self";
 
 pub const DECLARATION: &str = "org.atgrp.declaration";
@@ -12,6 +13,8 @@ pub const ABOUT: &str = "org.atgrp.about";
 pub const CONFIG: &str = "org.atgrp.config";
 pub const MEMBERSHIP: &str = "org.atgrp.membership";
 pub const ROLE: &str = "org.atgrp.role";
+pub const CONFIRMATION: &str = "org.atgrp.confirmation";
+pub const INVITE: &str = "org.atgrp.invite";
 
 pub const REQUEST_JOIN: &str = "org.atgrp.requestJoin";
 pub const LEAVE_GROUP: &str = "org.atgrp.leaveGroup";

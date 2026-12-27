@@ -11,6 +11,7 @@ use crate::coverage::Held;
 use crate::nsid;
 
 const MAX_LIST_PAGES: usize = 20;
+const MAX_INVITES: usize = 100;
 
 /// The reads this plugin makes, so the rules can be tested without a host.
 pub trait Network {
@@ -30,6 +31,25 @@ pub trait Network {
         collection: &str,
         rkey: &str,
     ) -> Result<Option<Value>, PluginError>;
+    /// A page of the writers of a space, from its host, read as the caller.
+    fn space_writers(&self, space: &str, cursor: Option<String>) -> Result<Value, PluginError>;
+    /// A page of `repo`'s records in one collection of a space, read as the
+    /// caller.
+    fn space_records(
+        &self,
+        space: &str,
+        repo: &str,
+        collection: &str,
+        cursor: Option<String>,
+    ) -> Result<Value, PluginError>;
+    /// A record created or replaced in the caller's own repo in a space.
+    fn put_space_record(
+        &self,
+        space: &str,
+        collection: &str,
+        rkey: &str,
+        record: Value,
+    ) -> Result<Value, PluginError>;
     /// A DID's document, or `None` when it has none.
     fn did_document(&self, did: &str) -> Result<Option<Value>, PluginError>;
     /// A procedure sent through the caller's own PDS to `proxy`.
@@ -233,6 +253,78 @@ impl<'a, N: Network> Groups<'a, N> {
             .caller_procedure(nsid::REQUEST_JOIN, Value::Object(input), &service)
     }
 
+    /// The invites in `member`'s inbox, from every group that wrote one. An
+    /// inbox that doesn't exist holds none.
+    pub fn invites(&self, member: &Did) -> Result<Vec<Value>, PluginError> {
+        let inbox = nsid::space_uri(member.as_str(), nsid::INBOX_SPACE);
+        let mut writers = BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_LIST_PAGES {
+            let page = match self.net.space_writers(&inbox, cursor.take()) {
+                Ok(page) => page,
+                Err(e) if gone(&e) => return Ok(Vec::new()),
+                Err(e) => return Err(e),
+            };
+            for listed in page["repos"].as_array().into_iter().flatten() {
+                let removed = listed["$type"]
+                    .as_str()
+                    .is_some_and(|t| t.ends_with("#repoRemoved"));
+                match listed["repo"].as_str() {
+                    Some(repo) if !removed && repo != member.as_str() => {
+                        writers.insert(Did(repo.to_string()));
+                    }
+                    _ => {}
+                }
+            }
+            match page["cursor"].as_str() {
+                Some(next) if !next.is_empty() => cursor = Some(next.to_string()),
+                _ => break,
+            }
+        }
+
+        let mut invites = Vec::new();
+        for group in writers {
+            let mut cursor: Option<String> = None;
+            for _ in 0..MAX_LIST_PAGES {
+                let page = match self.net.space_records(
+                    &inbox,
+                    group.as_str(),
+                    nsid::INVITE,
+                    cursor.take(),
+                ) {
+                    Ok(page) => page,
+                    Err(e) if gone(&e) => break,
+                    Err(e) => return Err(e),
+                };
+                for record in page["records"].as_array().into_iter().flatten() {
+                    if let Some(invite) = invite(&group, record) {
+                        invites.push(invite);
+                    }
+                    if invites.len() == MAX_INVITES {
+                        return Ok(invites);
+                    }
+                }
+                match page["cursor"].as_str() {
+                    Some(next) if !next.is_empty() => cursor = Some(next.to_string()),
+                    _ => break,
+                }
+            }
+        }
+        Ok(invites)
+    }
+
+    /// Write the caller's `confirmation` in `group`'s `members` space, their
+    /// side of a membership.
+    pub fn confirm(&self, group: &Did, created_at: &str) -> Result<Value, PluginError> {
+        let members = nsid::space_uri(group.as_str(), nsid::MEMBERS_SPACE);
+        self.net.put_space_record(
+            &members,
+            nsid::CONFIRMATION,
+            nsid::SELF_KEY,
+            json!({"$type": nsid::CONFIRMATION, "createdAt": created_at}),
+        )
+    }
+
     /// Leave `group` as the caller.
     pub fn leave(&self, group: &Did) -> Result<(), PluginError> {
         let service = self.host_service(group)?;
@@ -335,6 +427,24 @@ fn serves_groups(document: &Value, did: &str, host: &str) -> bool {
 
 /// The host's way of saying a space or record is no longer the caller's to
 /// read.
+/// An invite record as scripts see it, or `None` when it has no URI or no
+/// `createdAt`.
+fn invite(group: &Did, record: &Value) -> Option<Value> {
+    let uri = record["uri"].as_str()?;
+    let value = &record["value"];
+    let created_at = value["createdAt"].as_str()?;
+    let mut invite = Map::new();
+    invite.insert("uri".into(), json!(uri));
+    invite.insert("group".into(), json!(group.as_str()));
+    invite.insert("created_at".into(), json!(created_at));
+    for (from, to) in [("expiresAt", "expires_at"), ("message", "message")] {
+        if let Some(text) = value[from].as_str() {
+            invite.insert(to.into(), json!(text));
+        }
+    }
+    Some(Value::Object(invite))
+}
+
 fn gone(e: &PluginError) -> bool {
     matches!(e.code.as_str(), "NOT_AUTHORIZED" | "NOT_FOUND")
 }
