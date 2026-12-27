@@ -11,3 +11,6 @@ changelog = "CHANGELOG.md"
 description = "DESCRIPTION.md"
 installation = "INSTALLATION.md"
 security = "SECURITY.md"
+
+[release.requires]
+"env:happyview" = ">=3.0.0-beta.51"
