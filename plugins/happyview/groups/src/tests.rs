@@ -20,6 +20,9 @@ struct Fake {
     documents: BTreeMap<String, Value>,
     answer: Option<Value>,
     procedures: RefCell<Vec<(String, Value, String)>>,
+    writers: Option<Vec<Value>>,
+    inbox: BTreeMap<String, Value>,
+    puts: RefCell<Vec<(String, String, String, Value)>>,
 }
 
 impl Fake {
@@ -100,6 +103,48 @@ impl Network for Fake {
             .records
             .get(&(space.into(), repo.into(), collection.into(), rkey.into()))
             .map(|value| json!({"uri": "x", "value": value})))
+    }
+
+    fn space_writers(&self, space: &str, cursor: Option<String>) -> Result<Value, PluginError> {
+        assert_eq!(space, nsid::space_uri(ALICE, nsid::INBOX_SPACE));
+        let pages = self
+            .writers
+            .as_ref()
+            .ok_or_else(|| PluginError::new("NOT_FOUND", "no such space"))?;
+        let index = cursor.map_or(0, |c| c.parse::<usize>().unwrap());
+        Ok(pages.get(index).cloned().unwrap_or(json!({"repos": []})))
+    }
+
+    fn space_records(
+        &self,
+        space: &str,
+        repo: &str,
+        collection: &str,
+        _cursor: Option<String>,
+    ) -> Result<Value, PluginError> {
+        assert_eq!(space, nsid::space_uri(ALICE, nsid::INBOX_SPACE));
+        assert_eq!(collection, nsid::INVITE);
+        if let Some(code) = self.refused.get(repo) {
+            return Err(PluginError::new(*code, "refused"));
+        }
+        Ok(self
+            .inbox
+            .get(repo)
+            .cloned()
+            .unwrap_or(json!({"records": []})))
+    }
+
+    fn put_space_record(
+        &self,
+        space: &str,
+        collection: &str,
+        rkey: &str,
+        record: Value,
+    ) -> Result<Value, PluginError> {
+        self.puts
+            .borrow_mut()
+            .push((space.into(), collection.into(), rkey.into(), record));
+        Ok(json!({"uri": "at://x", "cid": "c"}))
     }
 
     fn did_document(&self, did: &str) -> Result<Option<Value>, PluginError> {
@@ -717,4 +762,83 @@ fn a_hosts_did_web_names_its_address() {
     ] {
         assert_eq!(groups::web_did(origin), None, "{origin}");
     }
+}
+
+#[test]
+fn invites_lists_each_groups_invites_in_the_callers_inbox() {
+    let mut fake = Fake::default();
+    let removed = "did:plc:removed";
+    fake.writers = Some(vec![
+        json!({"repos": [
+            {"$type": "com.atproto.space.defs#repoWrite", "repo": GROUP},
+            {"$type": "com.atproto.space.defs#repoRemoved", "repo": removed},
+        ], "cursor": "1"}),
+        json!({"repos": [
+            {"$type": "com.atproto.space.defs#repoWrite", "repo": ALICE},
+            {"$type": "com.atproto.space.defs#repoWrite", "repo": OTHER_GROUP},
+        ]}),
+    ]);
+    fake.inbox.insert(
+        GROUP.into(),
+        json!({"records": [
+            {"uri": "at://group/invite/1", "value": {
+                "createdAt": "2026-12-20T00:00:00Z",
+                "expiresAt": "2027-01-20T00:00:00Z",
+                "message": "Join us"
+            }},
+            {"uri": "at://group/invite/2", "value": {}},
+        ]}),
+    );
+    fake.inbox.insert(
+        OTHER_GROUP.into(),
+        json!({"records": [
+            {"uri": "at://other/invite/1", "value": {"createdAt": "2026-12-21T00:00:00Z"}},
+        ]}),
+    );
+    fake.inbox.insert(
+        removed.into(),
+        json!({"records": [{"uri": "x", "value": {"createdAt": "y"}}]}),
+    );
+    assert_eq!(
+        call(&fake, "invites", json!([])).unwrap(),
+        json!([
+            {
+                "uri": "at://group/invite/1",
+                "group": GROUP,
+                "created_at": "2026-12-20T00:00:00Z",
+                "expires_at": "2027-01-20T00:00:00Z",
+                "message": "Join us"
+            },
+            {"uri": "at://other/invite/1", "group": OTHER_GROUP, "created_at": "2026-12-21T00:00:00Z"},
+        ])
+    );
+}
+
+#[test]
+fn invites_is_empty_without_an_inbox_and_needs_a_caller() {
+    let fake = Fake::default();
+    assert_eq!(call(&fake, "invites", json!([])).unwrap(), json!([]));
+    assert_eq!(
+        call_as(&fake, "invites", json!([]), None).unwrap_err().code,
+        "NO_SESSION"
+    );
+}
+
+#[test]
+fn confirm_writes_the_callers_confirmation_in_the_groups_members_space() {
+    let fake = Fake::default();
+    call(&fake, "confirm", json!([GROUP, "2026-12-27T00:00:00Z"])).unwrap();
+    assert_eq!(
+        fake.puts.borrow().as_slice(),
+        &[(
+            nsid::space_uri(GROUP, nsid::MEMBERS_SPACE),
+            nsid::CONFIRMATION.to_string(),
+            nsid::SELF_KEY.to_string(),
+            json!({"$type": nsid::CONFIRMATION, "createdAt": "2026-12-27T00:00:00Z"}),
+        )]
+    );
+    assert_eq!(
+        call(&fake, "confirm", json!([GROUP])).unwrap_err().code,
+        "BAD_INPUT"
+    );
 }

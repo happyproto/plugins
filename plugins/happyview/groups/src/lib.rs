@@ -16,8 +16,8 @@ use alloc::vec::Vec;
 use happyview_plugin_sdk::{abi, host};
 use happyview_plugin_sdk::{
     json, ApiExport, ApiSurface, CallContext, CallerPdsProcedure, CallerSpaceGetRecord,
-    CallerSpacesList, PluginError, PluginInfo, RecordAction, RecordDecision, RecordScriptEvent,
-    Value,
+    CallerSpaceListRecords, CallerSpaceListWriters, CallerSpacePutRecord, CallerSpacesList,
+    PluginError, PluginInfo, RecordAction, RecordDecision, RecordScriptEvent, Value,
 };
 
 use groups::{Did, Groups, Network, Standing};
@@ -162,6 +162,29 @@ fn surface() -> ApiSurface {
                 .describe("Leave a group as the caller")
                 .param("group", "string", "The group's DID or handle"),
         )
+        .named_type(
+            "Invite",
+            "An invite a group wrote into the caller's inbox",
+            json!({"type": "object", "properties": [
+                {"name": "uri", "type": "string"},
+                {"name": "group", "type": "string"},
+                {"name": "created_at", "type": "string"},
+                {"name": "expires_at", "type": "string?"},
+                {"name": "message", "type": "string?"}
+            ]}),
+        )
+        .export(
+            ApiExport::function("invites")
+                .describe("The invites in the caller's inbox")
+                .returns(json!("Invite[]")),
+        )
+        .export(
+            ApiExport::function("confirm")
+                .describe("Write the caller's confirmation of their membership in a group")
+                .param("group", "string", "The group's DID or handle")
+                .param("created_at", "string", "When the caller confirmed, as an ISO 8601 datetime")
+                .returns(json!("object")),
+        )
 }
 
 fn dispatch(function: &str, args: &[Value], ctx: &CallContext) -> Result<Value, PluginError> {
@@ -181,7 +204,7 @@ fn run<N: Network>(
             Ok(groups.card(&group)?.unwrap_or(Value::Null))
         }
         "list_groups" => {
-            let member = caller_or(args.first(), ctx)?;
+            let member = caller_or("list_groups", args.first(), ctx)?;
             Ok(Value::Array(groups.list_groups(&member)?))
         }
         "is_member" => {
@@ -223,6 +246,14 @@ fn run<N: Network>(
                 option("message")?.as_deref(),
             )
         }
+        "invites" => {
+            let member = caller_or("invites", None, ctx)?;
+            Ok(Value::Array(groups.invites(&member)?))
+        }
+        "confirm" => {
+            let group = groups.group_did(&str_arg(args, 0, "group")?)?;
+            groups.confirm(&group, &str_arg(args, 1, "created_at")?)
+        }
         "leave" => {
             let group = groups.group_did(&str_arg(args, 0, "group")?)?;
             groups.leave(&group)?;
@@ -232,16 +263,15 @@ fn run<N: Network>(
     }
 }
 
-/// `list_groups` reads the caller's own PDS, so it lists only the caller's
-/// groups.
-fn caller_or(given: Option<&Value>, ctx: &CallContext) -> Result<Did, PluginError> {
-    let caller = ctx
-        .caller_did
-        .as_deref()
-        .ok_or_else(|| PluginError::new("NO_SESSION", "list_groups needs a signed-in caller"))?;
+/// `list_groups` and `invites` read the caller's own PDS, so they answer
+/// only for the caller.
+fn caller_or(function: &str, given: Option<&Value>, ctx: &CallContext) -> Result<Did, PluginError> {
+    let caller = ctx.caller_did.as_deref().ok_or_else(|| {
+        PluginError::new("NO_SESSION", format!("{function} needs a signed-in caller"))
+    })?;
     match given.and_then(Value::as_str) {
         Some(did) if did != caller => Err(PluginError::bad_input(format!(
-            "list_groups lists the caller's own groups, and {did} is not the caller"
+            "{function} answers for the caller alone, and {did} is not the caller"
         ))),
         _ => Did::parse(caller),
     }
@@ -301,6 +331,46 @@ impl Network for Host {
             repo: repo.to_string(),
             collection: collection.to_string(),
             rkey: rkey.to_string(),
+        })
+    }
+
+    fn space_writers(&self, space: &str, cursor: Option<String>) -> Result<Value, PluginError> {
+        host::caller_space_list_writers(&CallerSpaceListWriters {
+            space: space.to_string(),
+            limit: Some(SPACES_PAGE),
+            cursor,
+        })
+    }
+
+    fn space_records(
+        &self,
+        space: &str,
+        repo: &str,
+        collection: &str,
+        cursor: Option<String>,
+    ) -> Result<Value, PluginError> {
+        host::caller_space_list_records(&CallerSpaceListRecords {
+            space: space.to_string(),
+            repo: repo.to_string(),
+            collection: collection.to_string(),
+            limit: Some(SPACES_PAGE),
+            cursor,
+        })
+    }
+
+    fn put_space_record(
+        &self,
+        space: &str,
+        collection: &str,
+        rkey: &str,
+        record: Value,
+    ) -> Result<Value, PluginError> {
+        host::caller_space_put_record(&CallerSpacePutRecord {
+            space: space.to_string(),
+            collection: collection.to_string(),
+            rkey: rkey.to_string(),
+            record,
+            validate: None,
         })
     }
 
