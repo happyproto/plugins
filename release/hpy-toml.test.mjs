@@ -28,3 +28,16 @@ for (const file of files) {
 		)
 	})
 }
+
+const happyviewRequirement = (text) => {
+	const table = text.split(/^\s*\[release\.requires\]\s*$/m)[1]?.split(/^\s*\[/m)[0] ?? ''
+	return table.match(/^\s*"env:happyview"\s*=\s*"([^"]*)"/m)?.[1]
+}
+
+for (const file of files) {
+	test(`${file} declares the oldest HappyView it runs on`, () => {
+		const requirement = happyviewRequirement(readFileSync(file, 'utf8'))
+		assert.ok(requirement, 'missing "env:happyview" under [release.requires]')
+		assert.match(requirement, /^>=3\.\d+\.\d+(-[a-z]+\.\d+)?$/)
+	})
+}
