@@ -20,6 +20,12 @@ if joined.status == "admitted" then
   -- joined.membership is the new membership's {uri, cid}
 end
 groups.leave("mygroup.example")
+
+local time = require("internal.time")
+for _, invite in ipairs(groups.invites()) do  -- the caller's inbox
+  groups.join(invite.group, { invite = invite.uri })
+end
+groups.confirm(card.did, time.to_iso8601(time.now()))
 ```
 
 ## Surface
@@ -33,6 +39,8 @@ groups.leave("mygroup.example")
 
 - `join(group, options?)` → the host's answer: `{status = "admitted", membership}`, or `{status = "pending", request}` while the group decides. `options` takes `invite`, the AT URI of an invite in the caller's inbox, and `message`, shown to the group with a request. The host admits the caller at once under an `open` join policy or with a valid invite, and refuses with `JoinClosed` when the group is invite-only.
 - `leave(group)` → nil. The host deletes the caller's membership.
+- `invites()` → `{uri, group, created_at, expires_at?, message?}` for each `org.atgrp.invite` in the caller's `org.atgrp.inbox` space, from every group that wrote one, up to 100. An inbox that doesn't exist holds none. Expired invites are listed too, so compare `expires_at` yourself.
+- `confirm(group, created_at)` → `{uri, cid}`. Writes the caller's `org.atgrp.confirmation` (key `self`) into the group's `members` space, creating or replacing it.
 
 `group` can be a DID or a handle.
 
@@ -40,7 +48,7 @@ groups.leave("mygroup.example")
 
 A group's host accepts these calls only from the caller's own PDS, signed for them with service auth. So `join` and `leave` send them through the caller's PDS, with `atproto-proxy` naming the host's `#atgrp` service. The host's DID is the `did:web` of the `https` address the group's DID document gives for it, and the plugin checks that DID's document names an `#atgrp` service at that address. A host without an `https` address, or whose document doesn't name that service, fails with `NOT_FOUND`, and nothing is sent.
 
-Neither call writes the caller's `org.atgrp.confirmation`, the record in the group's `members` space that apps showing a roster look for. Once the caller is admitted, write it from the app, and delete it when they leave.
+Neither call writes the caller's `org.atgrp.confirmation`, the record in the group's `members` space that apps showing a roster look for. Once the caller is admitted, write it with `confirm`, and delete it when they leave.
 
 ## Coverage
 
@@ -62,5 +70,7 @@ The plugin's record script indexes a declaration only under the `self` key, the 
 ## Sign-in scope
 
 Every read is made as the caller, through a delegation token from their own PDS, so the app's OAuth sign-in must grant both group spaces: `space:org.atgrp.members?authority=*` and `space:org.atgrp.meta?authority=*`. Without the first, the caller's PDS refuses `listSpaces` and membership reads fail. Without the second, cards can't be read.
+
+`invites` needs `space:org.atgrp.inbox` read access to the caller's own inbox, and `confirm` needs `space:org.atgrp.members?authority=*&collection=org.atgrp.confirmation`. `confirm` also needs a script that may write as the caller, such as a procedure, and HappyView 3.0.0-beta.51 or later.
 
 `join` and `leave` also need `rpc:org.atgrp.requestJoin?aud=*` and `rpc:org.atgrp.leaveGroup?aud=*`. Without them, the call fails: HappyView refuses it with `NO_SESSION`, naming the scope it needs, where it knows the session's scopes, and the caller's PDS refuses it otherwise.
