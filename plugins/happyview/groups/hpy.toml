@@ -13,4 +13,4 @@ installation = "INSTALLATION.md"
 security = "SECURITY.md"
 
 [release.requires]
-"env:happyview" = ">=3.0.0-beta.49"
+"env:happyview" = ">=3.0.0-beta.51"
