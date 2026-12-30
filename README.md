@@ -30,7 +30,7 @@ A directory drops the platform prefix its crate and plugin id carry, because the
 
 ## Releases
 
-Each plugin releases independently via semantic-release, configured in its own `.releaserc.json` and driven by `.github/workflows/release.yml`. Releases publish from `main` and from nowhere else: there is nothing here to keep away from a released channel, so there are no prerelease branches.
+Each plugin releases independently via semantic-release, configured in its own `.releaserc.json` and driven by `.github/workflows/release.yml`. Releases publish from `main` and from nowhere else, to the registry's `latest` channel. There are no prerelease branches.
 
 A release tags `<plugin id>-v<version>`, stamps that version into `manifest.json`, and attaches the built `.wasm` beside the stamped manifest. Those two files are what an instance installs.
 
@@ -103,7 +103,7 @@ The SDK lives in the HappyView repo, not this one, at `crates/happyview-plugin-s
 ```toml
 # root Cargo.toml
 [workspace.dependencies]
-happyview-plugin-sdk = { git = "https://github.com/gamesgamesgamesgamesgames/happyview", branch = "alpha" }
+happyview-plugin-sdk = { git = "https://github.com/gamesgamesgamesgamesgames/happyview", branch = "beta" }
 ```
 
 ```toml

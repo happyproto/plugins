@@ -1,11 +1,7 @@
 {
   "extends": "../../../release/package-paths.mjs",
   "packagePaths": ["plugins/happyview/blobs", "Cargo.lock"],
-  "branches": [
-    "main",
-    { "name": "beta", "prerelease": true },
-    { "name": "alpha", "prerelease": true }
-  ],
+  "branches": ["main"],
   "tagFormat": "happyview-blobs-v${version}",
   "plugins": [
     "@semantic-release/commit-analyzer",
