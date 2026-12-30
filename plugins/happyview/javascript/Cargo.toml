@@ -1,0 +1,19 @@
+[package]
+name = "happyview-javascript"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+happyview-plugin-sdk.workspace = true
+# Everything but the front end, which for JavaScript is nothing at all.
+happyview-quickjs = { path = "../quickjs" }
+
+[dev-dependencies]
+happyview-quickjs = { path = "../quickjs", features = ["testing"] }
+wasmparser = "0.236"
+serde_json = "1"

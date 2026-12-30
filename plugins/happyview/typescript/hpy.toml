@@ -1,0 +1,16 @@
+[project]
+keywords = ["happyview", "typescript", "interpreter", "quickjs", "scripting"]
+authors = [{ name = "Trezy", email = "tre@trezy.com" }]
+security = [{ url = "https://github.com/happyproto/plugins/security/advisories/new" }]
+
+[release]
+license = "MIT"
+changelog = "CHANGELOG.md"
+
+[release.sections]
+description = "DESCRIPTION.md"
+installation = "INSTALLATION.md"
+security = "SECURITY.md"
+
+[release.requires]
+"env:happyview" = ">=3.0.0-beta.43"
