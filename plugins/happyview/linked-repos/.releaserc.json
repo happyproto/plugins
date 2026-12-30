@@ -1,7 +1,11 @@
 {
   "extends": "../../../release/package-paths.mjs",
   "packagePaths": ["plugins/happyview/linked-repos", "Cargo.lock"],
-  "branches": ["main"],
+  "branches": [
+    "main",
+    { "name": "beta", "prerelease": true },
+    { "name": "alpha", "prerelease": true }
+  ],
   "tagFormat": "happyview-linked-repos-v${version}",
   "plugins": [
     "@semantic-release/commit-analyzer",

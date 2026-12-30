@@ -30,7 +30,9 @@ A directory drops the platform prefix its crate and plugin id carry, because the
 
 ## Releases
 
-Each plugin releases independently via semantic-release, configured in its own `.releaserc.json` and driven by `.github/workflows/release.yml`. Releases publish from `main` and from nowhere else, to the registry's `latest` channel. There are no prerelease branches.
+Each plugin releases independently via semantic-release, configured in its own `.releaserc.json` and driven by `.github/workflows/release.yml`. `main` publishes stable releases to the registry's `latest` channel. `beta` and `alpha` publish prereleases to the `beta` and `alpha` channels.
+
+Before cutting new prereleases on `beta` or `alpha`, merge `main` into it. Otherwise semantic-release continues the old prerelease line, and the next release is something like `1.0.0-beta.6`, which sorts below `1.0.0`.
 
 A release tags `<plugin id>-v<version>`, stamps that version into `manifest.json`, and attaches the built `.wasm` beside the stamped manifest. Those two files are what an instance installs.
 
