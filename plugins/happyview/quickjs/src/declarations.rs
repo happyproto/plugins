@@ -11,6 +11,8 @@
 //! - `happyview/ctx.d.ts`: `declare module "happyview:ctx"` with `QueryCtx`
 //!   and the other `ctx` types, the event types, and blobs, CID links and
 //!   bytes.
+//! - `internal/<name>.d.ts` per built-in: `declare module "internal.time"`.
+//!   Built-ins answer at once, so nothing in them returns a promise.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -20,6 +22,8 @@ use happyview_plugin_sdk::declarations::{
     TypeExpr, TypedExport, TypedSurface,
 };
 use happyview_plugin_sdk::PluginError;
+
+use crate::builtins;
 
 const CTX: &str = "happyview:ctx";
 
@@ -49,8 +53,78 @@ pub fn render(input: &DeclarationsInput) -> Declarations {
             contents: lexicon_file(lexicon, &lexicons),
         });
     }
+    for name in builtins::MODULES {
+        files.push(DeclarationFile {
+            path: format!("{}.d.ts", name.replace('.', "/")),
+            contents: builtin_file(name),
+        });
+    }
     Declarations { files }
 }
+
+fn builtin_file(name: &str) -> String {
+    let body = match name {
+        "internal.logging" => LOGGING,
+        "internal.time" => TIME,
+        "internal.tids" => TIDS,
+        "internal.json" => JSON,
+        "internal.cache" => CACHE,
+        _ => unreachable!("every built-in in MODULES has declarations"),
+    };
+    format!(
+        "declare module {} {{\n{body}  const exports: {{\n{}  }};\n  export default exports;\n}}\n",
+        quote(name),
+        exported_names(body)
+            .map(|name| format!("    {name}: typeof {name};\n"))
+            .collect::<String>(),
+    )
+}
+
+/// The functions a built-in's declarations export, which its default export also holds.
+fn exported_names(body: &str) -> impl Iterator<Item = &str> {
+    body.lines().filter_map(|line| {
+        let rest = line.trim_start().strip_prefix("export function ")?;
+        rest.split('(').next()
+    })
+}
+
+const LOGGING: &str = "  /** Stored as JSON on the event. */
+  export type Fields = { [key: string]: unknown };
+  /** Writes to the process log only. */
+  export function debug(message: string, fields?: Fields | null): void;
+  /** Recorded as a `script.log` event, and in a job's own log. */
+  export function info(message: string, fields?: Fields | null): void;
+  /** Recorded as a `script.log` event, and in a job's own log. */
+  export function warn(message: string, fields?: Fields | null): void;
+  /** Recorded as a `script.log` event, and in a job's own log. */
+  export function error(message: string, fields?: Fields | null): void;
+";
+
+const TIME: &str = "  /** Unix milliseconds. */
+  export function now(): number;
+  /** UTC, with milliseconds: `2026-09-13T15:04:05.000Z`. Throws on an out-of-range timestamp. */
+  export function to_iso8601(ms: number): string;
+  /** Unix milliseconds, or `null` for a string that isn't RFC 3339. */
+  export function from_iso8601(text: string): number | null;
+";
+
+const TIDS: &str = "  /** A fresh TID for now. */
+  export function create(): string;
+  /** The TID for a unix-millisecond timestamp. */
+  export function to_tid(ms: number): string;
+  /** Unix milliseconds. Throws on an invalid TID. */
+  export function from_tid(tid: string): number;
+";
+
+const JSON: &str = "  export function encode(value: unknown): string;
+  export function decode(text: string): unknown;
+";
+
+const CACHE: &str = "  /** Queues a run of the cached query, for every answer or the one `params` picks. */
+  export function refresh(nsid: string, params?: { [key: string]: unknown } | null): { job_id: string };
+  /** Drops the cached query's answers, every one or the one `params` picks, and says how many. */
+  export function invalidate(nsid: string, params?: { [key: string]: unknown } | null): { removed: number };
+";
 
 enum Names<'a> {
     /// A surface's own named types, declared in the same module.
@@ -741,6 +815,34 @@ declare module \"happyview.db\" {
    * @param collection NSID
    */
   export function records(collection: string): recordsChain;
+}
+"
+        );
+    }
+
+    #[test]
+    fn each_built_in_is_an_ambient_module_with_a_default_export() {
+        let out = render(&input());
+        for name in builtins::MODULES {
+            let path = format!("{}.d.ts", name.replace('.', "/"));
+            assert!(file(&out, &path).starts_with(&format!("declare module \"{name}\" {{")));
+        }
+        assert_eq!(
+            file(&out, "internal/time.d.ts"),
+            "\
+declare module \"internal.time\" {
+  /** Unix milliseconds. */
+  export function now(): number;
+  /** UTC, with milliseconds: `2026-09-13T15:04:05.000Z`. Throws on an out-of-range timestamp. */
+  export function to_iso8601(ms: number): string;
+  /** Unix milliseconds, or `null` for a string that isn't RFC 3339. */
+  export function from_iso8601(text: string): number | null;
+  const exports: {
+    now: typeof now;
+    to_iso8601: typeof to_iso8601;
+    from_iso8601: typeof from_iso8601;
+  };
+  export default exports;
 }
 "
         );
