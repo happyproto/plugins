@@ -129,9 +129,23 @@ Any other `internal.` name is refused, naming the four.
 
 ## `import`, and installed libraries
 
-`import` resolves a built-in first, then a library plugin by the namespace it
-declares. An unknown name fails the run and names the plugin that would serve
-it. Dynamic `import()` goes through the same resolution.
+`import` resolves a built-in first, then a local module the project's
+aliases map the name to, then a library plugin by the namespace it declares.
+An unknown name fails the run and names the plugin that would serve it.
+Dynamic `import()` goes through the same resolution.
+
+The aliases are the project's `tsconfig.json` or `jsconfig.json` `paths` and
+`baseUrl`, and `@/*` → `src/*` when it declares none. The host reads and
+applies them, so the plugin offers each bare name to the host first. If an
+alias matches but finds no file, the run fails with the host's sentence,
+unless a library has exactly that namespace. Any other answer falls back to
+the libraries. That includes a host too old to know aliases, which answers
+every bare name as it always has, so libraries resolve as before. The
+reverse pairing works the other way: on a HappyView with aliases, a plugin
+from before this support (happyview-javascript or happyview-typescript
+1.0.0-beta.3 or earlier) never asks the host about a bare name. The build
+accepts an aliased import, and the run then fails saying no library of that
+name is installed. Update the interpreter plugin to use aliases.
 
 A specifier starting with `./` or `../` is a **local module**: a file in the
 same project, in this language, resolved by the host against the importing
