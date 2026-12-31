@@ -138,6 +138,7 @@ pub fn execute_with(
         backend.clone(),
         &input.chunk_name,
         body,
+        &input.libraries,
     ));
     let suite = (input.kind == ScriptKind::Test)
         .then(|| test::Suite::new(&input.chunk_name, project.clone()));
