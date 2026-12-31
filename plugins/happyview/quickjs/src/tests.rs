@@ -1623,6 +1623,33 @@ fn an_alias_that_finds_a_file_comes_before_a_library() {
     assert_eq!(returned(output).0, json!("mine"));
 }
 
+/// A catch-all alias matches library names too, so a miss there still
+/// asks after the library.
+#[test]
+fn a_catch_all_alias_miss_still_names_the_missing_library() {
+    let (output, _) = run_project(
+        fake().alias("", "src/lib"),
+        "import x from 'left-pad';\nexport default () => x;",
+    );
+    let (_, message, ..) = failure_of(output);
+    assert_eq!(
+        message,
+        format!(
+            "no module 'left-pad' from {HANDLER}: looked for src/lib/left-pad.js -- is the 'left-pad' library plugin installed?"
+        )
+    );
+}
+
+/// The libraries a catch-all alias finds no file for still resolve.
+#[test]
+fn a_catch_all_alias_falls_back_to_an_installed_library() {
+    let (output, _) = run_project(
+        echo(fake().alias("", "src/lib")),
+        "import db from 'happyview.db';\nexport default async () => (await db.get('x')).via;",
+    );
+    assert_eq!(returned(output).0, json!("happyview-db.get"));
+}
+
 #[test]
 fn an_unmapped_name_that_is_no_library_says_so() {
     let (output, _) = run_project(fake(), "import x from 'left-pad';\nexport default () => x;");

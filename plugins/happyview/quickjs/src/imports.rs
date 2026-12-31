@@ -236,7 +236,15 @@ impl Project {
         match self.ask(base, name) {
             Ok(module) => Ok(self.answer(base, name, module)),
             Err(error) if error.code == "NOT_FOUND" && !self.libraries.contains(name) => {
-                Err(throw_error(ctx, &error.message))
+                let message = if name.contains('/') {
+                    error.message
+                } else {
+                    format!(
+                        "{} -- is the '{name}' library plugin installed?",
+                        error.message
+                    )
+                };
+                Err(throw_error(ctx, &message))
             }
             Err(_) => {
                 self.resolved
