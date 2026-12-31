@@ -720,8 +720,8 @@ fn an_import_nothing_serves_is_refused_naming_what_would() {
     let path_refusal = |name: &str| {
         format!(
             "cannot import '{name}': a script imports built-in modules and installed \
-             libraries by name, and its project's own modules by a path starting with ./ or ../, \
-             never an absolute path or a URL"
+             libraries by name, and its project's own modules by a path starting with ./ or ../ \
+             or by an alias its tsconfig.json or jsconfig.json maps, never an absolute path or a URL"
         )
     };
     for (source, expected) in [
@@ -1534,6 +1534,9 @@ fn a_module_runs_from_its_artifact_and_falls_back_to_source_when_it_cannot() {
     assert!(message.contains("quickjs-ng-0.10.0"), "{message}");
 }
 
+/// A built-in is never the host's to answer. A library's name is offered to
+/// the host first, for the project's aliases, and a host that maps nothing
+/// to it leaves it to the libraries.
 #[test]
 fn a_bare_name_still_means_a_builtin_or_a_library() {
     let (output, fake) = run_project(
@@ -1544,7 +1547,90 @@ fn a_bare_name_still_means_a_builtin_or_a_library() {
         returned(output).0,
         json!([r#"{"a":1}"#, "happyview-db.get"])
     );
-    assert!(fake.resolved.borrow().is_empty());
+    assert_eq!(
+        fake.resolved.borrow().as_slice(),
+        &[("happyview.db".to_string(), HANDLER.to_string())]
+    );
+}
+
+#[test]
+fn a_script_imports_a_module_by_an_alias() {
+    let (output, fake) = run_project(
+        fake().alias("@/", "src").module(
+            "src/lib/format.js",
+            "export function shout(s) { return s.toUpperCase(); }",
+        ),
+        "import { shout } from '@/lib/format';\nimport { shout as again } from '../../../lib/format.js';\n\
+         export default () => [shout('hi'), shout === again];",
+    );
+    assert_eq!(returned(output).0, json!(["HI", true]));
+    assert!(fake
+        .resolved
+        .borrow()
+        .contains(&("@/lib/format".to_string(), HANDLER.to_string())));
+}
+
+/// An alias module imports others by alias too, resolved by the host
+/// whichever file asks.
+#[test]
+fn an_aliased_module_imports_by_alias() {
+    let (output, _) = run_project(
+        fake()
+            .alias("@/", "src")
+            .module("src/lib/a.js", "export { b } from '@/lib/b';")
+            .module("src/lib/b.js", "export const b = 'b';"),
+        "import { b } from '@/lib/a';\nexport default async () => [b, (await import('@/lib/b')).b];",
+    );
+    assert_eq!(returned(output).0, json!(["b", "b"]));
+}
+
+#[test]
+fn an_alias_that_finds_nothing_fails_with_the_hosts_sentence() {
+    let (output, _) = run_project(
+        fake().alias("@/", "src"),
+        "import x from '@/lib/nope';\nexport default () => x;",
+    );
+    let (kind, message, ..) = failure_of(output);
+    assert_eq!(kind, ScriptErrorKind::Runtime);
+    assert_eq!(
+        message,
+        format!("no module '@/lib/nope' from {HANDLER}: looked for src/lib/nope.js")
+    );
+}
+
+/// As TypeScript falls back to `node_modules`, an alias that finds no file
+/// falls back to the library of that name.
+#[test]
+fn an_alias_that_finds_nothing_falls_back_to_a_library_of_that_name() {
+    let (output, fake) = run_project(
+        echo(fake().alias("happyview.", "src/vendor")),
+        "import db from 'happyview.db';\nexport default async () => (await db.get('x')).via;",
+    );
+    assert_eq!(returned(output).0, json!("happyview-db.get"));
+    assert_eq!(fake.resolved.borrow().len(), 1);
+}
+
+/// A library a project file shadows through an alias is the project file,
+/// as paths come before libraries in TypeScript.
+#[test]
+fn an_alias_that_finds_a_file_comes_before_a_library() {
+    let (output, _) = run_project(
+        fake()
+            .alias("happyview.", "src/vendor")
+            .module("src/vendor/db.js", "export const get = () => 'mine';"),
+        "import { get } from 'happyview.db';\nexport default () => get();",
+    );
+    assert_eq!(returned(output).0, json!("mine"));
+}
+
+#[test]
+fn an_unmapped_name_that_is_no_library_says_so() {
+    let (output, _) = run_project(fake(), "import x from 'left-pad';\nexport default () => x;");
+    let (_, message, ..) = failure_of(output);
+    assert_eq!(
+        message,
+        "module 'left-pad' not found -- is the 'left-pad' library plugin installed?"
+    );
 }
 
 #[test]
