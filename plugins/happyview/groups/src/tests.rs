@@ -23,6 +23,7 @@ struct Fake {
     writers: Option<Vec<Value>>,
     inbox: BTreeMap<String, Value>,
     puts: RefCell<Vec<(String, String, String, Value)>>,
+    blobs: BTreeMap<(String, String, String), BlobData>,
 }
 
 impl Fake {
@@ -103,6 +104,21 @@ impl Network for Fake {
             .records
             .get(&(space.into(), repo.into(), collection.into(), rkey.into()))
             .map(|value| json!({"uri": "x", "value": value})))
+    }
+
+    fn space_blob(
+        &self,
+        space: &str,
+        repo: &str,
+        cid: &str,
+    ) -> Result<Option<BlobData>, PluginError> {
+        if let Some(code) = self.refused.get(repo) {
+            return Err(PluginError::new(*code, "refused"));
+        }
+        Ok(self
+            .blobs
+            .get(&(space.into(), repo.into(), cid.into()))
+            .cloned())
     }
 
     fn space_writers(&self, space: &str, cursor: Option<String>) -> Result<Value, PluginError> {
@@ -235,6 +251,74 @@ fn a_card_comes_from_about_and_config() {
     assert_eq!(
         call(&fake, "group", json!([OTHER_GROUP])).unwrap(),
         Value::Null
+    );
+}
+
+fn with_avatar(avatar: Value) -> Fake {
+    let mut fake = a_group();
+    fake.put(
+        GROUP,
+        nsid::META_SPACE,
+        nsid::ABOUT,
+        "self",
+        json!({"displayName": "The Group", "avatar": avatar}),
+    );
+    fake.blobs.insert(
+        (
+            nsid::space_uri(GROUP, nsid::META_SPACE),
+            GROUP.into(),
+            "bafkavatar".into(),
+        ),
+        BlobData {
+            bytes: vec![0x89, b'P', b'N', b'G'],
+            mime_type: "image/png".into(),
+            size: 4,
+        },
+    );
+    fake
+}
+
+#[test]
+fn an_avatar_is_read_from_the_meta_space_by_the_cid_about_names() {
+    let fake = with_avatar(json!({
+        "$type": "blob",
+        "ref": {"$link": "bafkavatar"},
+        "mimeType": "image/png",
+        "size": 4,
+    }));
+    assert_eq!(
+        call(&fake, "avatar", json!([GROUP])).unwrap(),
+        json!({
+            "cid": "bafkavatar",
+            "mime_type": "image/png",
+            "size": 4,
+            "bytes": {"$bytes": "iVBORw"},
+        })
+    );
+    let legacy = with_avatar(json!({"cid": "bafkavatar", "mimeType": "image/png"}));
+    assert_eq!(
+        call(&legacy, "avatar", json!([GROUP])).unwrap()["cid"],
+        "bafkavatar"
+    );
+}
+
+#[test]
+fn an_avatar_is_nil_without_one_and_refusals_pass_through() {
+    assert_eq!(
+        call(&a_group(), "avatar", json!([GROUP])).unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        call(&Fake::default(), "avatar", json!([GROUP])).unwrap(),
+        Value::Null
+    );
+    let gone = with_avatar(json!({"ref": {"$link": "bafkgone"}}));
+    assert_eq!(call(&gone, "avatar", json!([GROUP])).unwrap(), Value::Null);
+    let mut refused = with_avatar(json!({"ref": {"$link": "bafkavatar"}}));
+    refused.refused.insert(GROUP.into(), "NOT_AUTHORIZED");
+    assert_eq!(
+        call(&refused, "avatar", json!([GROUP])).unwrap_err().code,
+        "NOT_AUTHORIZED"
     );
 }
 

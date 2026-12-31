@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use happyview_plugin_sdk::{json, Map, PluginError, Value};
+use happyview_plugin_sdk::{json, BlobData, Map, PluginError, Value};
 
 use crate::coverage::Held;
 use crate::nsid;
@@ -31,6 +31,13 @@ pub trait Network {
         collection: &str,
         rkey: &str,
     ) -> Result<Option<Value>, PluginError>;
+    /// An image blob from `repo`'s copy of a space, read as the caller.
+    fn space_blob(
+        &self,
+        space: &str,
+        repo: &str,
+        cid: &str,
+    ) -> Result<Option<BlobData>, PluginError>;
     /// A page of the writers of a space, from its host, read as the caller.
     fn space_writers(&self, space: &str, cursor: Option<String>) -> Result<Value, PluginError>;
     /// A page of `repo`'s records in one collection of a space, read as the
@@ -144,6 +151,22 @@ impl<'a, N: Network> Groups<'a, N> {
             card.insert("join_policy".into(), policy.clone());
         }
         Ok(Some(Value::Object(card)))
+    }
+
+    /// The image the group's `about` names as its avatar, with its CID.
+    /// `None` when it names none, or its host no longer has it.
+    pub fn avatar(&self, group: &Did) -> Result<Option<Value>, PluginError> {
+        let meta = nsid::space_uri(group.as_str(), nsid::META_SPACE);
+        let about = self.self_record(&meta, group, nsid::ABOUT)?;
+        let Some(cid) = about.as_ref().and_then(|a| blob_cid(&a["avatar"])) else {
+            return Ok(None);
+        };
+        let Some(blob) = self.net.space_blob(&meta, group.as_str(), cid)? else {
+            return Ok(None);
+        };
+        let mut avatar = serde_json::to_value(blob).map_err(PluginError::from)?;
+        avatar["cid"] = json!(cid);
+        Ok(Some(avatar))
     }
 
     /// The groups `member` is in, from the `members` spaces their PDS lists.
@@ -456,4 +479,12 @@ fn strings(value: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|v| v.as_str().map(String::from))
         .collect()
+}
+
+/// The CID a blob ref names, in its current form or the legacy one.
+fn blob_cid(blob: &Value) -> Option<&str> {
+    blob["ref"]["$link"]
+        .as_str()
+        .or_else(|| blob["cid"].as_str())
+        .filter(|cid| !cid.is_empty())
 }
