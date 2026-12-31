@@ -9,6 +9,11 @@ import * as db from "happyview.db";
 import * as record from "happyview.record";
 import * as spaces from "happyview.spaces";
 import * as http from "happyview.http";
+import log from "internal.logging";
+import time from "internal.time";
+import tids from "internal.tids";
+import json from "internal.json";
+import cache, { invalidate } from "internal.cache";
 
 export default async function handle(input: Params, ctx: QueryCtx): Promise<Output> {
   const actor: string = input.actor;
@@ -71,4 +76,18 @@ export async function listRecords(): Promise<Listed> {
   const bad: Listed = { records: ["text"] };
   void bad;
   return { records: [...page.records, post] };
+}
+
+// The built-ins answer at once, through the default export or by name.
+export function builtins(): string {
+  log.info("built-ins", { at: time.now() });
+  const parsed: number | null = time.from_iso8601("2026-10-24T00:00:00Z");
+  // @ts-expect-error from_iso8601 can answer null
+  const ms: number = time.from_iso8601("nope");
+  void ms;
+  const rkey: string = tids.create();
+  const at: number = tids.from_tid(tids.to_tid(parsed ?? 0));
+  const job: string = cache.refresh("com.example.feed.getPosts", { actor: "did:plc:x" }).job_id;
+  const removed: number = invalidate("com.example.feed.getPosts").removed;
+  return json.encode({ rkey, at: time.to_iso8601(at), job, removed, back: json.decode("{}") });
 }
