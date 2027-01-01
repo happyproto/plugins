@@ -15,9 +15,10 @@ use alloc::vec::Vec;
 
 use happyview_plugin_sdk::{abi, host};
 use happyview_plugin_sdk::{
-    json, ApiExport, ApiSurface, CallContext, CallerPdsProcedure, CallerSpaceGetRecord,
-    CallerSpaceListRecords, CallerSpaceListWriters, CallerSpacePutRecord, CallerSpacesList,
-    PluginError, PluginInfo, RecordAction, RecordDecision, RecordScriptEvent, Value,
+    json, ApiExport, ApiSurface, BlobData, CallContext, CallerPdsProcedure, CallerSpaceGetBlob,
+    CallerSpaceGetRecord, CallerSpaceListRecords, CallerSpaceListWriters, CallerSpacePutRecord,
+    CallerSpacesList, PluginError, PluginInfo, RecordAction, RecordDecision, RecordScriptEvent,
+    Value,
 };
 
 use groups::{Did, Groups, Network, Standing};
@@ -104,6 +105,22 @@ fn surface() -> ApiSurface {
                 .describe("A group's card, or nil when its meta space has none")
                 .param("group", "string", "The group's DID or handle")
                 .returns(json!("Group?")),
+        )
+        .named_type(
+            "Avatar",
+            "A group's avatar image, read from its meta space",
+            json!({"type": "object", "properties": [
+                {"name": "cid", "type": "string"},
+                {"name": "mime_type", "type": "string"},
+                {"name": "size", "type": "number"},
+                {"name": "bytes", "type": "string"}
+            ]}),
+        )
+        .export(
+            ApiExport::function("avatar")
+                .describe("A group's avatar image, or nil when it has none")
+                .param("group", "string", "The group's DID or handle")
+                .returns(json!("Avatar?")),
         )
         .export(
             ApiExport::function("list_groups")
@@ -202,6 +219,10 @@ fn run<N: Network>(
         "group" => {
             let group = groups.group_did(&str_arg(args, 0, "group")?)?;
             Ok(groups.card(&group)?.unwrap_or(Value::Null))
+        }
+        "avatar" => {
+            let group = groups.group_did(&str_arg(args, 0, "group")?)?;
+            Ok(groups.avatar(&group)?.unwrap_or(Value::Null))
         }
         "list_groups" => {
             let member = caller_or("list_groups", args.first(), ctx)?;
@@ -331,6 +352,19 @@ impl Network for Host {
             repo: repo.to_string(),
             collection: collection.to_string(),
             rkey: rkey.to_string(),
+        })
+    }
+
+    fn space_blob(
+        &self,
+        space: &str,
+        repo: &str,
+        cid: &str,
+    ) -> Result<Option<BlobData>, PluginError> {
+        host::caller_space_get_blob(&CallerSpaceGetBlob {
+            space: space.to_string(),
+            repo: repo.to_string(),
+            cid: cid.to_string(),
         })
     }
 

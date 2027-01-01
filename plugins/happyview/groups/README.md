@@ -10,6 +10,7 @@ local groups = require("happyview.groups")
 local mine = groups.list_groups()               -- the caller's groups, each a card
 local card = groups.group("did:plc:abc")        -- card, or nil
 local who = groups.resolve("mygroup.example")   -- {did, handle, host}
+local avatar = groups.avatar(card.did)          -- {cid, mime_type, size, bytes}, or nil
 
 groups.is_member(card.did, ctx.caller_did)      -- boolean
 groups.roles(card.did, ctx.caller_did)          -- {"admin", "member"}
@@ -32,6 +33,7 @@ groups.confirm(card.did, time.to_iso8601(time.now()))
 
 - `resolve(group)` → `{did, handle?, host?}`. `host` is the group's `#atproto_pds` endpoint.
 - `group(group)` → `{did, display_name?, description?, avatar?, website?, join_policy?}`, or nil when the group's `meta` space has neither `about` nor `config`.
+- `avatar(group)` → `{cid, mime_type, size, bytes}` for the image `about` names as the group's `avatar`, read from the group's `meta` space as the caller, or nil when there's none. Only PNG, JPEG, GIF, WebP, and AVIF images of up to 1 MiB are read, and the bytes are checked against the CID. `bytes` travels like `happyview.blobs`' `bytes`, so `blobs.put(avatar.bytes, avatar.mime_type)` stores it.
 - `list_groups(did?)` → cards. It lists the `org.atgrp.members` spaces on the caller's own PDS, so `did` can only be the caller. A group that has no `membership` record for the caller, or no longer lets them read its `members` space, is left out. A group whose host fails is listed as `{did, unreachable = true}`, and the rest still list. A group whose card can't be read is listed as `{did}`.
 - `is_member(group, did)` → boolean. True when the group has a `membership` record for `did`. A `confirmation` alone doesn't count. The group's own DID is always a member.
 - `roles(group, did)` → the role keys in `did`'s membership.
