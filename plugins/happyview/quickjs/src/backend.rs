@@ -239,6 +239,10 @@ pub mod fake {
         pub waits: RefCell<Vec<f64>>,
         pub should_stop: Cell<bool>,
         modules: BTreeMap<String, ResolvedModule>,
+        /// `(prefix, directory)`: a bare name starting with the prefix names
+        /// the rest of it under the directory, as a `"prefix*": ["dir/*"]`
+        /// alias does.
+        aliases: Vec<(String, String)>,
         extension: &'static str,
         /// Every module request as `(specifier, referrer)`, in the order
         /// asked.
@@ -274,6 +278,7 @@ pub mod fake {
                 waits: RefCell::new(Vec::new()),
                 should_stop: Cell::new(false),
                 modules: BTreeMap::new(),
+                aliases: Vec::new(),
                 extension: "js",
                 resolved: RefCell::new(Vec::new()),
                 reports: RefCell::new(Vec::new()),
@@ -352,6 +357,14 @@ pub mod fake {
                     artifact: Some(artifact),
                 },
             );
+            self
+        }
+
+        /// Map bare names starting with `prefix` under `dir`, as the project's
+        /// `"prefix*": ["dir/*"]` alias does. Without one, a bare name is
+        /// refused as bad input, as every host refuses one no alias maps.
+        pub fn alias(mut self, prefix: &str, dir: &str) -> Self {
+            self.aliases.push((prefix.to_string(), dir.to_string()));
             self
         }
 
@@ -442,7 +455,22 @@ pub mod fake {
             self.resolved
                 .borrow_mut()
                 .push((request.specifier.clone(), request.referrer.clone()));
-            let id = join(&request.referrer, &request.specifier, self.extension);
+            let specifier = &request.specifier;
+            let id = if specifier.starts_with("./") || specifier.starts_with("../") {
+                join(&request.referrer, specifier, self.extension)
+            } else {
+                let Some((dir, rest)) = self.aliases.iter().find_map(|(prefix, dir)| {
+                    specifier
+                        .strip_prefix(prefix.as_str())
+                        .map(|rest| (dir, rest))
+                }) else {
+                    return Err(PluginError::bad_input(format!(
+                        "'{specifier}' is not a relative path: a local module is named with \
+                         './' or '../', and a bare name is a library"
+                    )));
+                };
+                join(&format!("{dir}/"), &format!("./{rest}"), self.extension)
+            };
             self.modules.get(&id).cloned().ok_or_else(|| {
                 PluginError::new(
                     "NOT_FOUND",

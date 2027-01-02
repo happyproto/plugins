@@ -1,9 +1,10 @@
 //! `import`: the script itself, which a run's entry imports by its chunk
 //! name; a module of the script's own project, which the host answers for a
-//! relative path; a built-in; or an installed library plugin reached through
-//! the bridge. Namespaces are paired with plugin ids in the execute input,
-//! because a script imports the first and the host imports take the second,
-//! and resolving one from the other inside the guest would move namespace
+//! relative path or for a name its `tsconfig.json` or `jsconfig.json` maps; a
+//! built-in; or an installed library plugin reached through the bridge.
+//! Namespaces are paired with plugin ids in the execute input, because a
+//! script imports the first and the host imports take the second, and
+//! resolving one from the other inside the guest would move namespace
 //! resolution out of the registry that already does it.
 //!
 //! Every module a script imports is the same shape, whatever serves it: a
@@ -16,7 +17,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use happyview_plugin_sdk::{LibraryRef, ModuleResolve, PreparedArtifact, ResolvedModule};
+use happyview_plugin_sdk::{
+    LibraryRef, ModuleResolve, PluginError, PreparedArtifact, ResolvedModule,
+};
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::{Ctx, Module, Result};
@@ -36,8 +39,8 @@ pub fn is_relative(name: &str) -> bool {
 fn refusal(name: &str) -> String {
     format!(
         "cannot import '{name}': a script imports built-in modules and installed libraries \
-         by name, and its project's own modules by a path starting with ./ or ../, never \
-         an absolute path or a URL"
+         by name, and its project's own modules by a path starting with ./ or ../ or by an \
+         alias its tsconfig.json or jsconfig.json maps, never an absolute path or a URL"
     )
 }
 
@@ -78,7 +81,8 @@ impl Resolver for Specifiers {
             None => Ok(name.to_string()),
             Some(project) if base == ENTRY && name == project.main() => Ok(name.to_string()),
             Some(project) if relative => project.resolve(ctx, base, name),
-            Some(_) => Ok(name.to_string()),
+            Some(_) if name.starts_with(builtins::PREFIX) => Ok(name.to_string()),
+            Some(project) => project.resolve_name(ctx, base, name),
         }
     }
 }
@@ -163,6 +167,9 @@ pub struct Project {
     /// `(importer, specifier)` to id, so a pair is asked of the host once:
     /// QuickJS resolves a dynamic `import()` again every time it runs.
     resolved: RefCell<BTreeMap<(String, String), String>>,
+    /// The namespaces of the installed libraries, which an alias that finds
+    /// no file falls back to.
+    libraries: BTreeSet<String>,
     pub chunks: RefCell<Chunks>,
 }
 
@@ -172,6 +179,7 @@ impl Project {
         backend: Rc<dyn Backend>,
         main: &str,
         body: Body,
+        libraries: &[LibraryRef],
     ) -> Self {
         Self {
             frontend,
@@ -180,6 +188,10 @@ impl Project {
             body: RefCell::new(Some(body)),
             answered: RefCell::new(BTreeMap::new()),
             resolved: RefCell::new(BTreeMap::new()),
+            libraries: libraries
+                .iter()
+                .map(|library| library.namespace.clone())
+                .collect(),
             chunks: RefCell::new(Chunks::default()),
         }
     }
@@ -194,35 +206,78 @@ impl Project {
     /// host's own sentence, which already names the specifier, the importer
     /// and any same-named file in another language.
     pub fn resolve<'js>(&self, ctx: &Ctx<'js>, base: &str, name: &str) -> Result<String> {
-        let key = (base.to_string(), name.to_string());
-        if let Some(id) = self.resolved.borrow().get(&key) {
-            return Ok(id.clone());
+        if let Some(id) = self.known(base, name) {
+            return Ok(id);
         }
-        let request = ModuleResolve {
-            specifier: name.to_string(),
-            referrer: base.to_string(),
-        };
-        let module = match self.backend.module_resolve(&request) {
+        let module = match self.ask(base, name) {
             Ok(module) => module,
             Err(error) if HOST_CODES.contains(&error.code.as_str()) => {
                 return Err(throw_error(ctx, &error.message))
             }
-            Err(error) => {
-                return Err(throw_error(
-                    ctx,
-                    &format!(
-                        "cannot resolve '{name}': {} - {}",
-                        error.code, error.message
-                    ),
-                ))
-            }
+            Err(error) => return Err(throw_error(ctx, &unanswered(name, &error))),
         };
+        Ok(self.answer(base, name, module))
+    }
+
+    /// A bare name's module: the project's when the host maps it through
+    /// the project's aliases, which come before the libraries as they do in
+    /// TypeScript, and otherwise the name itself, for the libraries. An alias
+    /// that finds no file falls back to a library of that name too, and
+    /// fails with the host's sentence, naming the alias and every path
+    /// tried, when there is none.
+    ///
+    /// Only a miss stops the import. A host that predates aliases answers
+    /// any bare name as bad input, and a run with no project as
+    /// unsupported, so every other answer leaves the name to the libraries.
+    pub fn resolve_name<'js>(&self, ctx: &Ctx<'js>, base: &str, name: &str) -> Result<String> {
+        if let Some(id) = self.known(base, name) {
+            return Ok(id);
+        }
+        match self.ask(base, name) {
+            Ok(module) => Ok(self.answer(base, name, module)),
+            Err(error) if error.code == "NOT_FOUND" && !self.libraries.contains(name) => {
+                let message = if name.contains('/') {
+                    error.message
+                } else {
+                    format!(
+                        "{} -- is the '{name}' library plugin installed?",
+                        error.message
+                    )
+                };
+                Err(throw_error(ctx, &message))
+            }
+            Err(_) => {
+                self.resolved
+                    .borrow_mut()
+                    .insert((base.to_string(), name.to_string()), name.to_string());
+                Ok(name.to_string())
+            }
+        }
+    }
+
+    fn known(&self, base: &str, name: &str) -> Option<String> {
+        self.resolved
+            .borrow()
+            .get(&(base.to_string(), name.to_string()))
+            .cloned()
+    }
+
+    fn ask(&self, base: &str, name: &str) -> std::result::Result<ResolvedModule, PluginError> {
+        self.backend.module_resolve(&ModuleResolve {
+            specifier: name.to_string(),
+            referrer: base.to_string(),
+        })
+    }
+
+    fn answer(&self, base: &str, name: &str, module: ResolvedModule) -> String {
         let id = module.id.clone();
         if !self.chunks.borrow().contains(&id) && id != self.main {
             self.answered.borrow_mut().insert(id.clone(), module);
         }
-        self.resolved.borrow_mut().insert(key, id.clone());
-        Ok(id)
+        self.resolved
+            .borrow_mut()
+            .insert((base.to_string(), name.to_string()), id.clone());
+        id
     }
 
     /// `name`'s module when it is project code; `None` sends the loader on
@@ -310,6 +365,13 @@ impl Project {
             }
         }
     }
+}
+
+fn unanswered(name: &str, error: &PluginError) -> String {
+    format!(
+        "cannot resolve '{name}': {} - {}",
+        error.code, error.message
+    )
 }
 
 /// Project code first, then the test library for a test run, then what
